@@ -1,19 +1,25 @@
 # TripReel
 
 A personal iPhone app that turns the photos and videos from a trip into an
-Instagram-style 9:16 reel: beat-style cuts, zoom punches, whip pans, Ken Burns
-motion, speed ramps and animated text. Music gets added afterwards in Instagram.
+Instagram-style 9:16 reel: beat-timed cuts, zoom punches, whip pans, spins,
+flashes, Ken Burns moves, 3D subject-pop parallax, speed ramps and animated
+titles. Music gets added afterwards in Instagram.
 
 Built without a Mac: GitHub Actions compiles an unsigned `.ipa`, and Sideloadly
 (Windows) signs and installs it with a free Apple ID.
 
-## Status
+## How it works
 
-- [x] v0.1: pick trip dates, find the trip's photos and videos
-- [ ] Pick the best shots (drop blurry, dark and near-duplicate ones)
-- [ ] Render the 9:16 reel with cuts, transitions and motion
-- [ ] Animated titles (place / date)
-- [ ] Preview and save to Photos
+1. **Find**: pick the trip's first and last day; every photo and video from those days is loaded.
+2. **Judge** (`Analysis/`): each shot gets sharpness, exposure, colour, faces, subject position
+   and (iOS 18+) Apple's aesthetics score. Blurry, dark, blown-out, screenshot/document and
+   near-duplicate shots are left out; for videos the best moment is found.
+3. **Plan** (`Planning/ReelPlanner.swift`): the best shot opens under the title, the rest follow in
+   time order, spread across days. Every cut lands on a beat grid (Chill 90, Upbeat 120, Hype 128 BPM),
+   with bursts of quick cuts, a transition per cut and "Day N · Place" labels.
+4. **Render** (`Rendering/`): Core Image composes every 1080x1920 frame (camera moves, transitions,
+   colour look, film grain, vignette, text) and AVAssetWriter writes a 30 fps H.264 file.
+5. **Preview**, then Save to Photos or Share straight to Instagram. Remix reshuffles the edit.
 
 ## How it builds
 

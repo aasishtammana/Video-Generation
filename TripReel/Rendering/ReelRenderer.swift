@@ -1,0 +1,349 @@
+import AVFoundation
+import CoreImage
+import Photos
+import UIKit
+
+enum RenderError: LocalizedError {
+    case writerFailed(String)
+    case nothingToRender
+
+    var errorDescription: String? {
+        switch self {
+        case .writerFailed(let message): return "Couldn't write the video: \(message)"
+        case .nothingToRender: return "There were no shots to put in the reel."
+        }
+    }
+}
+
+/// Renders a ReelPlan frame by frame into a 1080x1920, 30 fps H.264 file.
+final class ReelRenderer {
+    let plan: ReelPlan
+    let fps: Int32 = 30
+
+    private let context = CIContext(options: [.cacheIntermediates: false])
+    private let text = TextRenderer()
+    private var photos: [Int: PhotoClip] = [:]
+    private var videos: [Int: VideoClip] = [:]
+    private var prepared: Set<Int> = []
+
+    init(plan: ReelPlan) {
+        self.plan = plan
+    }
+
+    func render(to url: URL, progress: @escaping (Double) -> Void) async throws {
+        guard !plan.segments.isEmpty else { throw RenderError.nothingToRender }
+        try? FileManager.default.removeItem(at: url)
+
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let settings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(FX.width),
+            AVVideoHeightKey: Int(FX.height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 16_000_000,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                AVVideoMaxKeyFrameIntervalKey: 30,
+            ] as [String: Any],
+            AVVideoColorPropertiesKey: [
+                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+            ],
+        ]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: Int(FX.width),
+                kCVPixelBufferHeightKey as String: Int(FX.height),
+                kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+            ]
+        )
+        guard writer.canAdd(input) else { throw RenderError.writerFailed("can't add video input") }
+        writer.add(input)
+        guard writer.startWriting() else {
+            throw RenderError.writerFailed(writer.error?.localizedDescription ?? "start failed")
+        }
+        writer.startSession(atSourceTime: .zero)
+
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let totalFrames = max(1, Int((plan.duration * Double(fps)).rounded()))
+
+        for frameIndex in 0..<totalFrames {
+            try Task.checkCancellation()
+            let t = Double(frameIndex) / Double(fps)
+            try await prepareSources(around: t)
+
+            while !input.isReadyForMoreMediaData {
+                if writer.status == .failed {
+                    throw RenderError.writerFailed(writer.error?.localizedDescription ?? "writer failed")
+                }
+                try await Task.sleep(nanoseconds: 3_000_000)
+            }
+            guard let pool = adaptor.pixelBufferPool else {
+                throw RenderError.writerFailed(writer.error?.localizedDescription ?? "no buffer pool")
+            }
+            var maybeBuffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &maybeBuffer)
+            guard let buffer = maybeBuffer else { throw RenderError.writerFailed("out of memory") }
+
+            autoreleasepool {
+                let image = composeFrame(at: t, frameIndex: frameIndex)
+                context.render(image, to: buffer, bounds: FX.canvas, colorSpace: colorSpace)
+            }
+            if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frameIndex), timescale: fps)) {
+                throw RenderError.writerFailed(writer.error?.localizedDescription ?? "append failed")
+            }
+            if frameIndex % 6 == 0 {
+                progress(Double(frameIndex) / Double(totalFrames))
+            }
+        }
+
+        input.markAsFinished()
+        await writer.finishWriting()
+        photos.removeAll()
+        videos.removeAll()
+        if writer.status != .completed {
+            throw RenderError.writerFailed(writer.error?.localizedDescription ?? "finish failed")
+        }
+        progress(1)
+    }
+
+    // MARK: - Timeline
+
+    private func inPad(_ i: Int) -> Double {
+        i > 0 ? plan.segments[i].transitionIn.duration / 2 : 0
+    }
+
+    private func outPad(_ i: Int) -> Double {
+        i + 1 < plan.segments.count ? plan.segments[i + 1].transitionIn.duration / 2 : 0
+    }
+
+    private func owner(at t: Double) -> Int {
+        for (i, segment) in plan.segments.enumerated() where t < segment.end {
+            return i
+        }
+        return plan.segments.count - 1
+    }
+
+    /// Loads the shots needed now or in the next half second, and frees the ones that are done.
+    private func prepareSources(around t: Double) async throws {
+        for i in plan.segments.indices {
+            let segment = plan.segments[i]
+            let visibleFrom = segment.start - inPad(i)
+            let visibleTo = segment.end + outPad(i)
+            if visibleTo < t - 0.05 {
+                if prepared.contains(i) {
+                    photos[i] = nil
+                    videos[i] = nil
+                }
+                continue
+            }
+            if visibleFrom > t + 0.5 { break }
+            if !prepared.contains(i) {
+                prepared.insert(i)
+                await load(i)
+            }
+        }
+    }
+
+    private func load(_ i: Int) async {
+        let segment = plan.segments[i]
+        let asset = segment.item.asset
+        if segment.item.kind == .video {
+            let before = segment.speed.sourceOffset(u: -inPad(i) - 0.1, duration: segment.duration)
+            let after = segment.speed.sourceOffset(u: segment.duration + outPad(i) + 0.1, duration: segment.duration)
+            let smooth: Bool
+            switch segment.speed {
+            case .constant(let s): smooth = s < 0.95
+            case .ramp(let base, let peak): smooth = min(base, peak) < 0.95
+            }
+            if let clip = await VideoClip.open(asset, from: segment.sourceStart + before,
+                                               to: segment.sourceStart + after, smooth: smooth) {
+                videos[i] = clip
+                return
+            }
+            // Couldn't stream it: fall back to a still of the clip.
+        }
+        photos[i] = await PhotoClip.load(asset, wantMask: segment.motion == .parallax, context: context)
+    }
+
+    // MARK: - Frames
+
+    private func composeFrame(at t: Double, frameIndex: Int) -> CIImage {
+        let k = owner(at: t)
+        let segments = plan.segments
+        var frame: CIImage
+
+        if k > 0, segments[k].transitionIn != .cut,
+           t < segments[k].start + inPad(k) {
+            let d = segments[k].transitionIn.duration
+            let p = (t - (segments[k].start - d / 2)) / d
+            frame = transition(segments[k].transitionIn, from: k - 1, to: k, p: p, t: t)
+        } else if k + 1 < segments.count, segments[k + 1].transitionIn != .cut,
+                  t >= segments[k + 1].start - inPad(k + 1) {
+            let d = segments[k + 1].transitionIn.duration
+            let p = (t - (segments[k + 1].start - d / 2)) / d
+            frame = transition(segments[k + 1].transitionIn, from: k, to: k + 1, p: p, t: t)
+        } else {
+            frame = shot(k, at: t)
+        }
+
+        frame = FX.applyLook(plan.look, to: frame, frame: frameIndex)
+        frame = text.draw(plan.texts, at: t, over: frame)
+
+        // Fade out over the last half second.
+        let remaining = plan.duration - t
+        if remaining < 0.5 {
+            frame = FX.fadeToBlack(frame, amount: 1 - remaining / 0.5)
+        }
+        return FX.finish(frame)
+    }
+
+    private func transition(_ kind: TransitionKind, from a: Int, to b: Int, p: Double, t: Double) -> CIImage {
+        let p = FX.clamp(p)
+        switch kind {
+        case .cut:
+            return p < 0.5 ? shot(a, at: t) : shot(b, at: t)
+
+        case .zoomPunch:
+            if p < 0.5 {
+                let q = p * 2
+                let image = FX.scaled(shot(a, at: t), by: CGFloat(1 + 0.6 * FX.easeIn(q)))
+                return FX.zoomBlur(image.cropped(to: FX.canvas), amount: 28 * FX.easeIn(q))
+            } else {
+                let q = (p - 0.5) * 2
+                let image = FX.scaled(shot(b, at: t), by: CGFloat(1.45 - 0.45 * FX.easeOut(q)))
+                return FX.zoomBlur(image.cropped(to: FX.canvas), amount: 28 * (1 - FX.easeOut(q)))
+            }
+
+        case .whip(let direction):
+            let e = CGFloat(FX.easeInOut(p))
+            var vx: CGFloat = 0, vy: CGFloat = 0
+            var angle = 0.0
+            switch direction {
+            case .left: vx = -FX.width
+            case .right: vx = FX.width
+            case .up: vy = FX.height; angle = Double.pi / 2
+            case .down: vy = -FX.height; angle = Double.pi / 2
+            }
+            let outgoing = FX.translated(shot(a, at: t), x: vx * e, y: vy * e)
+            let incoming = FX.translated(shot(b, at: t), x: -vx * (1 - e), y: -vy * (1 - e))
+            let combined = incoming.composited(over: outgoing).cropped(to: FX.canvas)
+            return FX.motionBlur(combined, radius: 90 * sin(Double.pi * p), angle: angle)
+
+        case .spin:
+            let maxAngle = 0.45
+            if p < 0.5 {
+                let q = FX.easeIn(p * 2)
+                let image = FX.rotated(shot(a, at: t), by: CGFloat(maxAngle * q), scale: CGFloat(1 + 0.35 * q))
+                return FX.zoomBlur(image, amount: 22 * q)
+            } else {
+                let q = 1 - FX.easeOut((p - 0.5) * 2)
+                let image = FX.rotated(shot(b, at: t), by: CGFloat(-maxAngle * q), scale: CGFloat(1 + 0.35 * q))
+                return FX.zoomBlur(image, amount: 22 * q)
+            }
+
+        case .flash:
+            let base = p < 0.5 ? shot(a, at: t) : shot(b, at: t)
+            let strength = pow(1 - abs(2 * p - 1), 1.6)
+            return FX.flash(base, amount: 0.92 * strength)
+
+        case .glitch:
+            let base = p < 0.5 ? shot(a, at: t) : shot(b, at: t)
+            let strength = 1 - abs(2 * p - 1)
+            let jolt = FX.scaled(base, by: CGFloat(1 + 0.05 * strength)).cropped(to: FX.canvas)
+            return FX.rgbSplit(jolt, offset: CGFloat(38 * strength))
+
+        case .dissolve:
+            let from = shot(a, at: t)
+            let to = shot(b, at: t)
+            return from.applyingFilter("CIDissolveTransition", parameters: [
+                "inputTargetImage": to,
+                "inputTime": FX.easeInOut(p),
+            ]).cropped(to: FX.canvas)
+        }
+    }
+
+    /// One shot, placed and moving, at time `t` (may be slightly outside its slot during transitions).
+    private func shot(_ i: Int, at t: Double) -> CIImage {
+        let segment = plan.segments[i]
+        let u = t - segment.start
+        let x = u / max(segment.duration, 0.01)
+        let item = segment.item
+
+        var zoom: CGFloat = 1
+        var frac: CGPoint? = nil
+        var source: CIImage? = nil
+        var parallaxMask: CIImage? = nil
+
+        if let video = videos[i] {
+            let sourceTime = segment.sourceStart + segment.speed.sourceOffset(u: u, duration: segment.duration)
+            source = video.frame(at: sourceTime)
+            zoom = CGFloat(1.0 + 0.07 * FX.clamp(x, -0.2, 1.2))
+        } else if let photo = photos[i] {
+            source = photo.image
+            parallaxMask = segment.motion == .parallax ? photo.subjectMask : nil
+            let xc = FX.clamp(x, -0.25, 1.25)
+            switch segment.motion {
+            case .zoomIn:
+                zoom = CGFloat(1.0 + 0.13 * xc)
+            case .zoomOut:
+                zoom = CGFloat(1.17 - 0.14 * xc)
+            case .still:
+                zoom = 1.03
+            case .parallax:
+                zoom = CGFloat(1.03 + 0.05 * xc)
+            case .pan(let dx, let dy):
+                zoom = 1.06
+                if let image = source {
+                    let room = FX.room(extent: image.extent, zoom: zoom)
+                    let centre = FX.frac(centering: item.focus, extent: image.extent, zoom: zoom)
+                    // Glide at most ~420 px per second, but never past the edge.
+                    let travelX = room.width > 1 ? min(0.8, 420 * segment.duration / Double(room.width)) : 0
+                    let travelY = room.height > 1 ? min(0.8, 420 * segment.duration / Double(room.height)) : 0
+                    var fx = Double(centre.x) + dx * (xc - 0.5) * travelX
+                    var fy = Double(centre.y) + dy * (xc - 0.5) * travelY
+                    // Keep the whole move inside the image.
+                    fx = FX.clamp(fx, 0, 1)
+                    fy = FX.clamp(fy, 0, 1)
+                    frac = CGPoint(x: fx, y: fy)
+                }
+            }
+        }
+
+        guard let image = source else { return FX.black() }
+
+        if plan.beatBumps {
+            zoom *= CGFloat(beatBump(at: t, segmentStart: segment.start))
+        }
+
+        let placeFrac = frac ?? FX.frac(centering: item.focus, extent: image.extent, zoom: zoom)
+        var placed = FX.place(image, zoom: zoom, frac: placeFrac)
+
+        if let mask = parallaxMask {
+            // Background drifts slowly and softens; the subject grows faster, popping forward.
+            let xc = FX.clamp(x, -0.25, 1.25)
+            let background = FX.gaussian(placed.cropped(to: FX.canvas), sigma: 2.0 * FX.clamp(xc))
+            let fgZoom = zoom * CGFloat(1 + 0.11 * xc)
+            let cutout = image.applyingFilter("CIBlendWithMask", parameters: [
+                "inputBackgroundImage": CIImage.empty(),
+                "inputMaskImage": mask,
+            ])
+            let fgFrac = FX.frac(centering: item.focus, extent: image.extent, zoom: fgZoom)
+            let foreground = FX.place(cutout, zoom: fgZoom, frac: fgFrac)
+            placed = foreground.composited(over: background)
+        }
+        return FX.finish(placed)
+    }
+
+    /// A quick zoom kick on every beat (hype vibe), decaying over ~0.1 s.
+    private func beatBump(at t: Double, segmentStart: Double) -> Double {
+        let beat = plan.beat
+        guard beat > 0, t - segmentStart > beat * 0.5 else { return 1 }
+        let sinceBeat = t.truncatingRemainder(dividingBy: beat)
+        return 1 + 0.045 * exp(-sinceBeat / 0.09)
+    }
+}
