@@ -10,7 +10,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install tools
         run: |
@@ -36,9 +36,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build 2>&1 | tee build.log | xcbeautify --renderer github-actions
 
-      - name: Show compile errors
-        if: failure()
-        run: grep -E "error:" build.log | sort -u | head -100 || true
+      - name: Summarise compiler output
+        if: always()
+        run: |
+          files=$(grep -cE "^SwiftCompile|^CompileSwift " build.log || true)
+          warns=$(grep -E "\.swift:[0-9]+:[0-9]+: warning:" build.log | sort -u | wc -l | tr -d ' ')
+          echo "::notice title=Build summary::compile steps=$files swift warnings=$warns"
+          grep -E "\.swift:[0-9]+:[0-9]+: (error|warning):" build.log | sed -E 's|^.*/TripReel/||' | sort -u | head -45 | while IFS= read -r line; do
+            echo "::warning title=compiler::$line"
+          done
 
       - name: Package .ipa
         run: |
@@ -46,13 +52,13 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/TripReel.app Payload/
           zip -qry TripReel.ipa Payload
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: TripReel-ipa
           path: TripReel.ipa
           retention-days: 30
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: build-log

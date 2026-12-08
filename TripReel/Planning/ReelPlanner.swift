@@ -168,7 +168,8 @@ enum ReelPlanner {
 
     // MARK: - Choosing shots
 
-    private static func pickHook(_ items: [MediaItem]) -> Int {
+    /// Index of the shot the reel opens with.
+    static func pickHook(_ items: [MediaItem]) -> Int {
         var best = 0
         for i in items.indices where items[i].score > items[best].score {
             best = i

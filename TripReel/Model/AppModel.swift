@@ -19,10 +19,18 @@ final class AppModel: ObservableObject {
     @Published var outputURL: URL?
     @Published var errorMessage: String?
     @Published var placeNames: [Date: String] = [:]
+    @Published var livePreview: UIImage?
 
     private var work: Task<Void, Never>?
 
     var keptCount: Int { items.filter { included.contains($0.id) }.count }
+
+    /// The shot the reel opens with: the best one still included.
+    var heroItem: MediaItem? {
+        let chosen = items.filter { included.contains($0.id) }
+        guard !chosen.isEmpty else { return nil }
+        return chosen[ReelPlanner.pickHook(chosen)]
+    }
 
     /// "12 blurry · 30 similar · 3 too dark"
     var rejectionSummary: String {
@@ -149,6 +157,7 @@ final class AppModel: ObservableObject {
             try? FileManager.default.removeItem(at: old)
         }
         outputURL = nil
+        livePreview = nil
         phase = .rendering
         progress = 0
         progressText = "Rendering \(Int(plan.duration.rounded())) s reel"
@@ -159,8 +168,13 @@ final class AppModel: ObservableObject {
         work = Task {
             let renderer = ReelRenderer(plan: plan)
             do {
-                try await renderer.render(to: url) { value in
-                    Task { @MainActor in self.progress = value }
+                try await renderer.render(to: url) { value, frame in
+                    Task { @MainActor in
+                        self.progress = value
+                        if let frame {
+                            self.livePreview = UIImage(cgImage: frame)
+                        }
+                    }
                 }
                 outputURL = url
                 phase = .finished

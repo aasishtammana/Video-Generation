@@ -30,7 +30,7 @@ final class ReelRenderer {
         self.plan = plan
     }
 
-    func render(to url: URL, progress: @escaping (Double) -> Void) async throws {
+    func render(to url: URL, progress: @escaping (Double, CGImage?) -> Void) async throws {
         guard !plan.segments.isEmpty else { throw RenderError.nothingToRender }
         try? FileManager.default.removeItem(at: url)
 
@@ -97,7 +97,14 @@ final class ReelRenderer {
                 throw RenderError.writerFailed(writer.error?.localizedDescription ?? "append failed")
             }
             if frameIndex % 6 == 0 {
-                progress(Double(frameIndex) / Double(totalFrames))
+                var peek: CGImage? = nil
+                if frameIndex % 12 == 0 {
+                    // A small copy of the frame for the live preview on the progress screen.
+                    let small = CIImage(cvPixelBuffer: buffer)
+                        .transformed(by: CGAffineTransform(scaleX: 0.3, y: 0.3))
+                    peek = context.createCGImage(small, from: small.extent)
+                }
+                progress(Double(frameIndex) / Double(totalFrames), peek)
             }
         }
 
@@ -108,7 +115,7 @@ final class ReelRenderer {
         if writer.status != .completed {
             throw RenderError.writerFailed(writer.error?.localizedDescription ?? "finish failed")
         }
-        progress(1)
+        progress(1, nil)
     }
 
     // MARK: - Timeline
