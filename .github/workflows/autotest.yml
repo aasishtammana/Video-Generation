@@ -68,7 +68,18 @@ jobs:
           xcrun simctl privacy "$UDID" grant all com.tripreel.app
 
       - name: Run the autotest
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          publish_progress() {
+            rm -rf /tmp/prog && mkdir -p /tmp/prog
+            cp "$DATA/Documents/progress.txt" /tmp/prog/ 2>/dev/null || true
+            cp "$GITHUB_WORKSPACE"/out/std*.txt /tmp/prog/ 2>/dev/null || true
+            date -u > /tmp/prog/updated.txt
+            (cd /tmp/prog && git init -q && git add -A && \
+              git -c user.name=ci -c user.email=ci@example.com commit -qm progress && \
+              git push -fq "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:ci-progress) || true
+          }
           mkdir -p out
           SIMCTL_CHILD_AUTOTEST_STYLES="${{ github.event.inputs.styles }}" \
             xcrun simctl launch --terminate-running-process --stdout="$PWD/out/stdout.txt" --stderr="$PWD/out/stderr.txt" \
@@ -76,9 +87,10 @@ jobs:
           DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data)
           for i in $(seq 1 420); do
             if [ -f "$DATA/Documents/autotest.done" ]; then echo "done after $((i * 5)) s"; break; fi
-            if [ $((i % 12)) -eq 0 ]; then echo "--- $((i * 5)) s"; tail -n 3 "$DATA/Documents/progress.txt" 2>/dev/null || true; fi
+            if [ $((i % 12)) -eq 0 ]; then echo "--- $((i * 5)) s"; tail -n 3 "$DATA/Documents/progress.txt" 2>/dev/null || true; publish_progress; fi
             sleep 5
           done
+          publish_progress
           mkdir -p out
           cp -R "$DATA/Documents/." out/ || true
           ls -la out
