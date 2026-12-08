@@ -9,6 +9,11 @@ struct TripReelApp: App {
             ContentView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
+                .task {
+                    if AutoTest.isEnabled {
+                        await AutoTest.run()
+                    }
+                }
         }
     }
 }

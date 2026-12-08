@@ -1,0 +1,111 @@
+name: Simulator test
+
+# Builds the app for the iOS simulator, fills the simulator's photo library with a fake
+# 3-day trip, renders a reel in every style and publishes contact sheets, key frames and
+# small copies of the videos to the `ci-output` branch.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "TripReel/**"
+      - "project.yml"
+      - "ci/**"
+      - ".github/workflows/autotest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: autotest
+  cancel-in-progress: true
+
+jobs:
+  autotest:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install tools
+        run: |
+          brew install xcodegen ffmpeg || true
+          python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
+
+      - name: Make test media
+        run: python3 ci/make_test_media.py "$RUNNER_TEMP/media"
+
+      - name: Build for simulator
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild -project TripReel.xcodeproj -scheme TripReel -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
+            build 2>&1 | tail -n 30
+
+      - name: Boot simulator and load the trip
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          c = [(k, x) for k, v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')]
+          c.sort(key=lambda kx: (kx[0], 'Pro' in kx[1]['name']))
+          print(c[-1][1]['udid'])")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl addmedia "$UDID" "$RUNNER_TEMP"/media/*
+          xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/TripReel.app
+          xcrun simctl privacy "$UDID" grant photos com.tripreel.app
+
+      - name: Run the autotest
+        run: |
+          xcrun simctl launch --terminate-running-process "$UDID" com.tripreel.app -autotest
+          DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data)
+          for i in $(seq 1 240); do
+            if [ -f "$DATA/Documents/autotest.done" ]; then echo "done after $((i * 5)) s"; break; fi
+            sleep 5
+          done
+          mkdir -p out
+          cp -R "$DATA/Documents/." out/ || true
+          ls -la out
+          xcrun simctl spawn "$UDID" log show --last 20m --predicate 'process == "TripReel"' --style compact 2>/dev/null | tail -n 300 > out/device.log || true
+          test -f out/autotest.done
+
+      - name: Contact sheets and key frames
+        if: always()
+        run: |
+          cd out
+          for f in *.mp4; do
+            [ -f "$f" ] || continue
+            name="${f%.mp4}"
+            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
+            rate=$(python3 -c "print(max(0.5, round(40 / max(float('$dur'), 1), 3)))")
+            ffmpeg -v error -y -i "$f" -vf "fps=$rate,scale=180:-1,tile=10x4:padding=4" -frames:v 1 "${name}_sheet.jpg"
+            for t in 0.5 1.5 2.5 3.5 5 7; do
+              ffmpeg -v error -y -ss "$t" -i "$f" -frames:v 1 -vf scale=540:-1 "${name}_t${t}.jpg" || true
+            done
+            ffmpeg -v error -y -i "$f" -vf scale=360:-2 -c:v libx264 -crf 26 -preset veryfast "${name}_small.mp4"
+            rm "$f"
+          done
+          ls -la
+
+      - name: Publish to ci-output branch
+        if: always()
+        run: |
+          SHA=$(git rev-parse --short HEAD)
+          mkdir -p /tmp/pub && cp -R out/. /tmp/pub/ || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan ci-output
+          git rm -rf --quiet . || true
+          git clean -fdx --quiet || true
+          cp -R /tmp/pub/. .
+          echo "$SHA" > SOURCE_COMMIT
+          git add -A
+          git commit -m "Autotest output for $SHA" --quiet
+          git push -f origin ci-output
