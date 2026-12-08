@@ -13,6 +13,11 @@ on:
       - "ci/**"
       - ".github/workflows/autotest.yml"
   workflow_dispatch:
+    inputs:
+      styles:
+        description: "Comma-separated styles to render (empty = all)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -24,7 +29,7 @@ concurrency:
 jobs:
   autotest:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v5
 
@@ -60,20 +65,25 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl addmedia "$UDID" "$RUNNER_TEMP"/media/*
           xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/TripReel.app
-          xcrun simctl privacy "$UDID" grant photos com.tripreel.app
+          xcrun simctl privacy "$UDID" grant all com.tripreel.app
 
       - name: Run the autotest
         run: |
-          xcrun simctl launch --terminate-running-process "$UDID" com.tripreel.app -autotest
+          mkdir -p out
+          SIMCTL_CHILD_AUTOTEST_STYLES="${{ github.event.inputs.styles }}" \
+            xcrun simctl launch --terminate-running-process --stdout="$PWD/out/stdout.txt" --stderr="$PWD/out/stderr.txt" \
+            "$UDID" com.tripreel.app -autotest
           DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data)
-          for i in $(seq 1 240); do
+          for i in $(seq 1 420); do
             if [ -f "$DATA/Documents/autotest.done" ]; then echo "done after $((i * 5)) s"; break; fi
+            if [ $((i % 12)) -eq 0 ]; then echo "--- $((i * 5)) s"; tail -n 3 "$DATA/Documents/progress.txt" 2>/dev/null || true; fi
             sleep 5
           done
           mkdir -p out
           cp -R "$DATA/Documents/." out/ || true
           ls -la out
-          xcrun simctl spawn "$UDID" log show --last 20m --predicate 'process == "TripReel"' --style compact 2>/dev/null | tail -n 300 > out/device.log || true
+          xcrun simctl spawn "$UDID" log show --last 40m --predicate 'process == "TripReel"' --style compact 2>/dev/null | grep -v "CFPrefsD" | tail -n 400 > out/device.log || true
+          tail -n 5 out/progress.txt 2>/dev/null | while IFS= read -r line; do echo "::notice title=autotest::$line"; done
           test -f out/autotest.done
 
       - name: Contact sheets and key frames

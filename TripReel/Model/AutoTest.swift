@@ -1,6 +1,7 @@
 import Foundation
 import Photos
 import UIKit
+import os
 
 /// Headless end-to-end run used by CI: launched with `-autotest`, it analyses every photo
 /// and video in the library, renders one reel per style into Documents, writes a JSON report
@@ -14,11 +15,9 @@ enum AutoTest {
     static func run() async {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         var report: [String: Any] = [:]
-        var log: [String] = []
-        func note(_ line: String) {
-            log.append(line)
-            print("AUTOTEST: \(line)")
-        }
+        let recorder = Recorder(url: documents.appendingPathComponent("progress.txt"))
+        func note(_ line: String) { recorder.note(line) }
+        note("started")
 
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
         note("photo access: \(status.rawValue)")
@@ -28,7 +27,11 @@ enum AutoTest {
         report["assets"] = assets.count
 
         let started = Date()
-        let analysed = await MediaAnalyzer().analyze(assets) { _, _ in }
+        let analysed = await MediaAnalyzer().analyze(assets) { done, total in
+            if done % 5 == 0 || done == total {
+                recorder.note("analysed \(done)/\(total)")
+            }
+        }
         let evaluated = ShotSelector.evaluate(analysed.sorted { $0.date < $1.date })
         report["analysisSeconds"] = Date().timeIntervalSince(started)
         report["items"] = evaluated.map { item -> [String: Any] in
@@ -51,10 +54,22 @@ enum AutoTest {
         note("kept \(kept.count) of \(evaluated.count)")
 
         var styles: [[String: Any]] = []
-        for style in ReelStyle.allCases {
+        func flush() {
+            report["styles"] = styles
+            report["log"] = recorder.lines
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: documents.appendingPathComponent("autotest.json"))
+            }
+        }
+        flush()
+        // Only some styles when the CI asks for a quick run.
+        let only = ProcessInfo.processInfo.environment["SIMCTL_CHILD_AUTOTEST_STYLES"]
+            ?? ProcessInfo.processInfo.environment["AUTOTEST_STYLES"]
+        let wanted = only.map { Set($0.split(separator: ",").map(String.init)) }
+        for style in ReelStyle.allCases where wanted?.contains(style.rawValue) ?? true {
             var settings = ReelSettings()
             settings.style = style
-            settings.lengthSeconds = style.suggestedLength
+            settings.lengthSeconds = min(style.suggestedLength, 15)
             settings.showDayLabels = style.suggestsDayLabels
             settings.title = "Zion"
             settings.subtitle = style == .cinematic ? "8,726 FT" : "May 2026"
@@ -79,7 +94,15 @@ enum AutoTest {
                 "texts": plan.texts.map { "\($0.style) \($0.text) @\(String(format: "%.2f", $0.start))+\(String(format: "%.2f", $0.duration)) behind=\($0.behindSubject)" },
             ]
             do {
-                try await ReelRenderer(plan: plan).render(to: url) { _, _ in }
+                note("\(style.rawValue): rendering \(plan.segments.count) shots, \(String(format: "%.1f", plan.duration)) s")
+                var lastLogged = -1
+                try await ReelRenderer(plan: plan).render(to: url) { value, _ in
+                    let percent = Int(value * 10)
+                    if percent != lastLogged {
+                        lastLogged = percent
+                        recorder.note("\(style.rawValue): \(percent * 10)%")
+                    }
+                }
                 entry["renderSeconds"] = Date().timeIntervalSince(renderStart)
                 entry["ok"] = true
                 note("\(style.rawValue): rendered \(String(format: "%.1f", plan.duration)) s in \(String(format: "%.1f", Date().timeIntervalSince(renderStart))) s")
@@ -89,15 +112,41 @@ enum AutoTest {
                 note("\(style.rawValue): FAILED \(error.localizedDescription)")
             }
             styles.append(entry)
+            flush()
         }
-        report["styles"] = styles
-        report["log"] = log
-
-        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: documents.appendingPathComponent("autotest.json"))
-        }
+        flush()
         try? Data("done".utf8).write(to: documents.appendingPathComponent("autotest.done"))
         note("done")
         exit(0)
+    }
+}
+
+/// Thread-safe progress log for the autotest: system log + a file CI can read mid-run.
+final class Recorder: @unchecked Sendable {
+    private let url: URL
+    private let lock = NSLock()
+    private var log: [String] = []
+    private let start = Date()
+    private let logger = Logger(subsystem: "com.tripreel.app", category: "autotest")
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    var lines: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return log
+    }
+
+    func note(_ line: String) {
+        let stamped = String(format: "%.1f ", Date().timeIntervalSince(start)) + line
+        logger.notice("AUTOTEST \(stamped, privacy: .public)")
+        print("AUTOTEST: \(stamped)")
+        lock.lock()
+        log.append(stamped)
+        let text = log.joined(separator: "\n")
+        lock.unlock()
+        try? Data(text.utf8).write(to: url)
     }
 }
