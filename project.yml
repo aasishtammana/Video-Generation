@@ -1,0 +1,33 @@
+name: TripReel
+options:
+  bundleIdPrefix: com.tripreel
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+targets:
+  TripReel:
+    type: application
+    platform: iOS
+    sources:
+      - path: TripReel
+    info:
+      path: TripReel/Info.plist
+      properties:
+        CFBundleDisplayName: TripReel
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSPhotoLibraryUsageDescription: TripReel looks at the photos and videos from your trip to build a reel.
+        NSPhotoLibraryAddUsageDescription: TripReel saves the finished reel to your photo library.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.tripreel.app
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+    scheme: {}
