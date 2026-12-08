@@ -14,11 +14,14 @@ targets:
       path: TripReel/Info.plist
       properties:
         CFBundleDisplayName: TripReel
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "4"
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIUserInterfaceStyle: Dark
+        UIAppFonts:
+          - Anton-Regular.ttf
+          - BebasNeue-Regular.ttf
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

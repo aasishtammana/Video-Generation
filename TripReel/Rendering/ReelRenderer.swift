@@ -2,6 +2,7 @@ import AVFoundation
 import CoreImage
 import Photos
 import UIKit
+import Vision
 
 enum RenderError: LocalizedError {
     case writerFailed(String)
@@ -25,6 +26,7 @@ final class ReelRenderer {
     private var photos: [Int: PhotoClip] = [:]
     private var videos: [Int: VideoClip] = [:]
     private var prepared: Set<Int> = []
+    private var maskCache: (frame: Int, mask: CIImage?)? = nil
 
     init(plan: ReelPlan) {
         self.plan = plan
@@ -159,7 +161,7 @@ final class ReelRenderer {
     private func load(_ i: Int) async {
         let segment = plan.segments[i]
         let asset = segment.item.asset
-        if segment.item.kind == .video {
+        if segment.item.kind == .video && segment.duration >= 0.3 {
             let before = segment.speed.sourceOffset(u: -inPad(i) - 0.1, duration: segment.duration)
             let after = segment.speed.sourceOffset(u: segment.duration + outPad(i) + 0.1, duration: segment.duration)
             let smooth: Bool
@@ -198,8 +200,27 @@ final class ReelRenderer {
             frame = shot(k, at: t)
         }
 
+        let raw = frame
         frame = FX.applyLook(plan.look, to: frame, frame: frameIndex)
-        frame = text.draw(plan.texts, at: t, over: frame)
+        let layers = text.layers(plan.texts, at: t, beat: plan.beat, reelDuration: plan.duration)
+        if let behind = layers.behind {
+            let graded = frame
+            frame = behind.composited(over: frame)
+            // Put the subject back in front of the title.
+            let isVideo = plan.segments[k].item.kind == .video
+            if let mask = subjectMask(for: raw, frameIndex: frameIndex, isVideo: isVideo) {
+                let subject = graded.applyingFilter("CIBlendWithMask", parameters: [
+                    "inputBackgroundImage": CIImage.empty(),
+                    "inputMaskImage": mask,
+                ])
+                frame = subject.composited(over: frame)
+            }
+        } else {
+            maskCache = nil
+        }
+        if let front = layers.front {
+            frame = front.composited(over: frame)
+        }
 
         // Fade out over the last half second.
         let remaining = plan.duration - t
@@ -263,6 +284,27 @@ final class ReelRenderer {
             let strength = 1 - abs(2 * p - 1)
             let jolt = FX.scaled(base, by: CGFloat(1 + 0.05 * strength)).cropped(to: FX.canvas)
             return FX.rgbSplit(jolt, offset: CGFloat(38 * strength))
+
+        case .flip:
+            // The "upside-down" roll: spin out half a turn, spin in the other half.
+            if p < 0.5 {
+                let q = FX.easeIn(p * 2)
+                let image = FX.rotated(shot(a, at: t), by: CGFloat(Double.pi / 2 * q), scale: CGFloat(1 + 0.9 * q))
+                return FX.zoomBlur(image, amount: 26 * q)
+            } else {
+                let q = 1 - FX.easeOut((p - 0.5) * 2)
+                let image = FX.rotated(shot(b, at: t), by: CGFloat(-Double.pi / 2 * q), scale: CGFloat(1 + 0.9 * q))
+                return FX.zoomBlur(image, amount: 26 * q)
+            }
+
+        case .lightLeak:
+            let from = shot(a, at: t)
+            let to = shot(b, at: t)
+            let mixed = from.applyingFilter("CIDissolveTransition", parameters: [
+                "inputTargetImage": to,
+                "inputTime": FX.easeInOut(p),
+            ]).cropped(to: FX.canvas)
+            return FX.lightLeak(mixed, progress: p)
 
         case .dissolve:
             let from = shot(a, at: t)
@@ -344,6 +386,67 @@ final class ReelRenderer {
             placed = foreground.composited(over: background)
         }
         return FX.finish(placed)
+    }
+
+    /// A mask of the people / main subject in a frame, so the title can sit behind them.
+    /// Recomputed every couple of frames; nil when there's no clear subject.
+    private func subjectMask(for frame: CIImage, frameIndex: Int, isVideo: Bool) -> CIImage? {
+        let every = isVideo ? 2 : 4
+        if let cache = maskCache, frameIndex - cache.frame < every, frameIndex >= cache.frame {
+            return cache.mask
+        }
+        var result: CIImage? = nil
+        let small = frame.cropped(to: FX.canvas).transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(ciImage: small, options: [:])
+        do {
+            try handler.perform([request])
+            if let observation = request.results?.first, !observation.allInstances.isEmpty {
+                let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances,
+                                                                         from: handler)
+                let coverage = Self.averageValue(of: buffer)
+                if coverage > 0.004 && coverage < 0.6 {
+                    let raw = CIImage(cvPixelBuffer: buffer)
+                    let mask = raw.applyingFilter("CIColorMatrix", parameters: [
+                        "inputRVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                        "inputGVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                        "inputBVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                        "inputAVector": CIVector(x: 1, y: 0, z: 0, w: 0),
+                    ])
+                    let scaled = mask.transformed(by: CGAffineTransform(scaleX: 2, y: 2))
+                    result = FX.gaussian(scaled, sigma: 1.5)
+                }
+            }
+        } catch {
+            result = nil
+        }
+        maskCache = (frameIndex, result)
+        return result
+    }
+
+    /// Mean of a one-channel float mask (0...1).
+    private static func averageValue(of buffer: CVPixelBuffer) -> Double {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer),
+              CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_OneComponent32Float else { return 0.1 }
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let rowBytes = CVPixelBufferGetBytesPerRow(buffer)
+        var total: Double = 0
+        var count = 0
+        var y = 0
+        while y < height {
+            let row = base.advanced(by: y * rowBytes).assumingMemoryBound(to: Float.self)
+            var x = 0
+            while x < width {
+                total += Double(row[x])
+                count += 1
+                x += 4
+            }
+            y += 4
+        }
+        return count > 0 ? total / Double(count) : 0
     }
 
     /// A quick zoom kick on every beat (hype vibe), decaying over ~0.1 s.

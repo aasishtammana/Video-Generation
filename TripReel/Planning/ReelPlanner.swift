@@ -2,114 +2,256 @@ import Foundation
 import CoreGraphics
 
 /// Turns the chosen shots into a timed edit: which shot plays when, for how long,
-/// how it moves, and how it hands over to the next one. All cuts land on a beat grid.
+/// how it moves, and how it hands over to the next one. Every style has its own
+/// structure, modelled on reels that do well on Instagram; all cuts land on a beat grid.
 enum ReelPlanner {
+
+    enum Role {
+        case hook       // opening shot under the title
+        case main       // regular shot
+        case burst      // quick one-beat shot inside a run
+        case flicker    // 3-frame flash shot (Flash style)
+        case outro      // closing shot, fades out
+    }
+
+    struct Entry {
+        var item: MediaItem
+        var beats: Double
+        var role: Role
+    }
 
     /// - Parameters:
     ///   - items: shots the user kept, sorted by date.
     ///   - placeNames: optional place name for each day (keyed by start of day).
     static func plan(items: [MediaItem], settings: ReelSettings, placeNames: [Date: String]) -> ReelPlan? {
         guard !items.isEmpty else { return nil }
-        var rng = SeededRandom(seed: settings.seed)
-        let params = settings.vibe.params
+        var rng = SeededRandom(seed: settings.seed &* 31 &+ UInt64(ReelStyle.allCases.firstIndex(of: settings.style) ?? 0))
+        let style = settings.style
+        let params = style.params
         let beat = params.beat
-        let calendar = Calendar.current
+        let length = Double(settings.lengthSeconds)
 
-        let totalBeats = max(8, Int((Double(settings.lengthSeconds) / beat).rounded()))
-        let hookBeats = settings.vibe == .chill ? 5 : 4
-        let outroBeats = settings.vibe == .chill ? 6 : 4
-
-        // 1. Hook (best shot, shown first under the title) and closing shot.
         var pool = items
-        let hookIndex = pickHook(pool)
-        let hook = pool.remove(at: hookIndex)
-        var outro: MediaItem? = nil
-        if pool.count >= 2 {
-            let tailStart = Int(Double(pool.count) * 0.7)
-            let tail = pool[tailStart...]
-            if let best = tail.indices.max(by: { pool[$0].score < pool[$1].score }) {
-                outro = pool.remove(at: best)
-            }
-        }
+        let hook = pool.remove(at: pickHook(pool, style: style))
 
-        // 2. Body: how many shots fit, spread over the days and through each day.
+        let entries: [Entry]
+        switch style {
+        case .cinematic:
+            entries = planCinematic(hook: hook, pool: pool, length: length, beat: beat)
+        case .flash:
+            entries = planFlash(hook: hook, pool: pool, length: length, beat: beat)
+        case .beat:
+            entries = planBeat(hook: hook, pool: pool, length: length, beat: beat)
+        case .story:
+            entries = planFlowing(hook: hook, pool: pool, length: length, beat: beat,
+                                  photoBeats: [3, 3, 4], videoBeats: [4, 4, 5], hookBeats: 6, outroBeats: 4,
+                                  burstChance: 0.3, rng: &rng)
+        case .chill:
+            entries = planFlowing(hook: hook, pool: pool, length: length, beat: beat,
+                                  photoBeats: [4, 4, 5], videoBeats: [5, 6], hookBeats: 6, outroBeats: 6,
+                                  burstChance: 0, rng: &rng)
+        }
+        return build(entries: entries, settings: settings, params: params, placeNames: placeNames, rng: &rng)
+    }
+
+    // MARK: - Style structures
+
+    /// One or two long moments: a long hook under a giant title, then a few slow shots.
+    private static func planCinematic(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double) -> [Entry] {
+        let hookBeats = (min(8, max(4.5, length * 0.5)) / beat).rounded()
+        let shotBeats = (3.0 / beat).rounded()
+        let remaining = max(0, length / beat - hookBeats)
+        let wanted = Int((remaining / shotBeats).rounded())
+        var picks = choose(from: pool, count: wanted) { $0.score + ($0.kind == .video ? 0.3 : 0) }
+        picks.sort { $0.date < $1.date }
+
+        var entries = [Entry(item: hook, beats: hookBeats, role: .hook)]
+        if picks.isEmpty {
+            // Just the one shot: let it breathe for the whole reel.
+            entries[0].beats = max(hookBeats, (length / beat).rounded())
+            entries[0].role = .hook
+            return entries
+        }
+        let each = remaining / Double(picks.count)
+        for (i, item) in picks.enumerated() {
+            entries.append(Entry(item: item, beats: max(2, each.rounded()), role: i == picks.count - 1 ? .outro : .main))
+        }
+        return entries
+    }
+
+    /// Hook, then a flicker of many 3-frame shots, then 1-second shots, then a closing shot.
+    private static func planFlash(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double) -> [Entry] {
+        let hookBeats = 5.0
+        let outroBeats = 4.0
+        let flickerFrames = 3.0
+        let flickerBeats = flickerFrames / 30.0 / beat   // one flicker shot, in beats
+
+        // Flicker: ~1.3 shots per reel second, in groups of 5 so the run ends on a beat.
+        var flickerCount = max(10, min(30, Int((length * 1.3 / 5).rounded()) * 5))
+        let rhythmBeats = 2.0
+        var rhythmCount = max(0, Int(((length / beat) - hookBeats - outroBeats - Double(flickerCount) * flickerBeats) / rhythmBeats))
+
+        // Best shots go to the rhythm part and the ending; the flicker uses what is left.
+        var main = choose(from: pool, count: rhythmCount + 1) { $0.score + ($0.kind == .video ? 0.1 : 0) }
+        let mainIDs = Set(main.map { $0.id })
+        var flicker = choose(from: pool.filter { !mainIDs.contains($0.id) }, count: flickerCount) { $0.score }
+        if flicker.count < 6 {
+            // Too few shots for a flicker: spend that time on the rhythm part instead.
+            flicker = []
+            flickerCount = 0
+            rhythmCount = max(0, Int(((length / beat) - hookBeats - outroBeats) / rhythmBeats))
+            main = choose(from: pool, count: rhythmCount + 1) { $0.score }
+        } else if flicker.count % 5 != 0 && flicker.count > 5 {
+            flicker = Array(flicker.prefix(flicker.count - flicker.count % 5))
+        }
+        flicker.sort { $0.date < $1.date }
+        main.sort { $0.date < $1.date }
+
+        var entries = [Entry(item: hook, beats: hookBeats, role: .hook)]
+        entries += flicker.map { Entry(item: $0, beats: flickerBeats, role: .flicker) }
+        if let closing = closingShot(&main) {
+            entries += main.map { Entry(item: $0, beats: rhythmBeats, role: .main) }
+            // Leftover time goes to the closing shot.
+            let used = entries.reduce(0) { $0 + $1.beats }
+            entries.append(Entry(item: closing, beats: max(outroBeats, (length / beat) - used), role: .outro))
+        }
+        return entries
+    }
+
+    /// Hook, then a cut on every beat, then a closing shot.
+    private static func planBeat(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double) -> [Entry] {
+        let hookBeats = 8.0
+        let outroBeats = 4.0
+        let available = max(0, (length / beat) - hookBeats - outroBeats)
+        var picks = choose(from: pool, count: Int(available) + 1) { $0.score }
+        picks.sort { $0.date < $1.date }
+
+        var entries = [Entry(item: hook, beats: hookBeats, role: .hook)]
+        guard let closing = closingShot(&picks) else { return entries }
+        // Not enough shots for one per beat: hold each for two.
+        let perShot: Double = picks.isEmpty ? 1 : (Double(picks.count) >= available ? 1 : 2)
+        var used = 0.0
+        for item in picks where used + perShot <= available + 0.01 {
+            entries.append(Entry(item: item, beats: perShot, role: perShot == 1 ? .burst : .main))
+            used += perShot
+        }
+        entries.append(Entry(item: closing, beats: outroBeats + max(0, available - used), role: .outro))
+        return entries
+    }
+
+    /// Story and Dreamy: shots follow the trip in order, photos shorter than videos,
+    /// with the odd burst of quick cuts.
+    private static func planFlowing(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double,
+                                    photoBeats: [Int], videoBeats: [Int], hookBeats: Int, outroBeats: Int,
+                                    burstChance: Double, rng: inout SeededRandom) -> [Entry] {
+        let totalBeats = max(8, Int((length / beat).rounded()))
+        var body = pool
+        var outro: MediaItem? = nil
+        if body.count >= 2 {
+            outro = closingShot(&body)
+        }
         let bodyBeats = max(0, totalBeats - hookBeats - (outro == nil ? 0 : outroBeats))
-        let videoShare = pool.isEmpty ? 0 : Double(pool.filter { $0.kind == .video }.count) / Double(pool.count)
-        let averageBeats = max(1.0, ((1 - videoShare) * mean(params.photoBeats) + videoShare * mean(params.videoBeats))
-                               * (1 - params.burstChance * 0.35))
+        let videoShare = body.isEmpty ? 0 : Double(body.filter { $0.kind == .video }.count) / Double(body.count)
+        let averageBeats = max(1.0, ((1 - videoShare) * mean(photoBeats) + videoShare * mean(videoBeats))
+                               * (1 - burstChance * 0.35))
         let wanted = max(0, Int((Double(bodyBeats) / averageBeats).rounded()))
-        var body = choose(from: pool, count: wanted)
+        body = choose(from: body, count: wanted) { $0.score }
         body.sort { $0.date < $1.date }
 
-        // 3. Beats per shot.
         var beats: [Int] = body.map { item in
-            let options = item.kind == .video ? params.videoBeats : params.photoBeats
+            let options = item.kind == .video ? videoBeats : photoBeats
             return options[Int(rng.unit() * Double(options.count)) % options.count]
         }
         var burst = [Bool](repeating: false, count: body.count)
-        if params.burstChance > 0 {
+        if burstChance > 0 {
             var i = 0
             while i < body.count {
-                let runLength = photoRun(body, from: i)
-                if runLength >= 3 && rng.unit() < params.burstChance {
-                    let length = min(runLength, 3 + Int(rng.unit() * 2))
-                    for k in i..<(i + length) {
+                let run = photoRun(body, from: i)
+                if run >= 3 && rng.unit() < burstChance {
+                    let count = min(run, 3 + Int(rng.unit() * 2))
+                    for k in i..<(i + count) {
                         beats[k] = 1
                         burst[k] = true
                     }
-                    i += length
+                    i += count
                 } else {
                     i += 1
                 }
             }
         }
-        fit(&beats, &body, &burst, target: bodyBeats, beat: beat, vibe: settings.vibe)
+        fit(&beats, &body, &burst, target: bodyBeats, beat: beat)
 
-        // 4. Lay out segments.
-        var segments: [Segment] = []
-        var cursor = 0.0
-        func makeSegment(_ item: MediaItem, beats count: Int, isBurst: Bool) -> Segment {
-            let duration = Double(count) * beat
-            let segment = Segment(item: item, start: cursor, duration: duration,
-                                  motion: .zoomIn, transitionIn: .cut, isBurst: isBurst)
-            cursor += duration
-            return segment
-        }
-
-        var hookSegment = makeSegment(hook, beats: hookBeats, isBurst: false)
-        hookSegment.motion = hook.kind == .photo && parallaxEligible(hook) ? .parallax : .zoomOut
-        segments.append(hookSegment)
+        var entries = [Entry(item: hook, beats: Double(hookBeats), role: .hook)]
         for (i, item) in body.enumerated() {
-            segments.append(makeSegment(item, beats: beats[i], isBurst: burst[i]))
+            entries.append(Entry(item: item, beats: Double(beats[i]), role: burst[i] ? .burst : .main))
         }
         if let outro = outro {
-            var outroSegment = makeSegment(outro, beats: outroBeats, isBurst: false)
-            outroSegment.motion = .zoomIn
-            segments.append(outroSegment)
+            entries.append(Entry(item: outro, beats: Double(outroBeats), role: .outro))
+        }
+        return entries
+    }
+
+    // MARK: - Building the timeline
+
+    private static func build(entries: [Entry], settings: ReelSettings, params: StyleParams,
+                              placeNames: [Date: String], rng: inout SeededRandom) -> ReelPlan? {
+        guard !entries.isEmpty else { return nil }
+        let style = settings.style
+        let beat = params.beat
+        let calendar = Calendar.current
+
+        var segments: [Segment] = []
+        var cursor = 0.0
+        for entry in entries {
+            let duration = entry.role == .flicker ? entry.beats * beat : max(1, entry.beats) * beat
+            let segment = Segment(item: entry.item, start: cursor, duration: duration,
+                                  motion: .zoomIn, transitionIn: .cut,
+                                  isBurst: entry.role == .burst || entry.role == .flicker)
+            segments.append(segment)
+            cursor += duration
         }
 
-        // 5. Motion, speed and transitions.
+        let roles = entries.map { $0.role }
         let multiDay = Set(segments.map { calendar.startOfDay(for: $0.item.date) }).count > 1
+        let chapters = settings.showDayLabels && multiDay
         var lastTransition: TransitionKind = .cut
+        var mainIndex = 0
+
         for i in segments.indices {
             var segment = segments[i]
-            if i > 0 {
-                segment.motion = (i == segments.count - 1 && outro != nil) ? .zoomIn : chooseMotion(segment, &rng)
-            }
+            let role = roles[i]
+            segment.motion = chooseMotion(segment, role: role, style: style, rng: &rng)
             if segment.item.kind == .video {
-                configureVideo(&segment, params: params, rng: &rng)
+                configureVideo(&segment, role: role, style: style, params: params, rng: &rng)
             }
             if i > 0 {
                 let previous = segments[i - 1]
-                var transition: TransitionKind
+                let previousRole = roles[i - 1]
                 let newDay = calendar.startOfDay(for: previous.item.date) != calendar.startOfDay(for: segment.item.date)
-                if i == 1 {
-                    transition = settings.vibe == .chill ? .dissolve : .zoomPunch
-                } else if segment.isBurst && previous.isBurst {
+                var transition: TransitionKind
+                if role == .flicker || previousRole == .flicker && role == .flicker {
                     transition = .cut
-                } else if i == segments.count - 1 && outro != nil {
-                    transition = settings.vibe == .chill ? .dissolve : .whip(.up)
-                } else if newDay && multiDay {
+                } else if previousRole == .flicker {
+                    transition = .flash
+                } else if role == .outro {
+                    switch style {
+                    case .cinematic, .chill: transition = .dissolve
+                    case .flash, .beat: transition = .zoomPunch
+                    case .story: transition = .whip(.up)
+                    }
+                } else if role == .burst && previousRole == .burst {
+                    // Mostly hard cuts on the beat; every fourth one gets a flourish (Beat style).
+                    mainIndex += 1
+                    transition = (style == .beat && mainIndex % 4 == 0) ? rng.pick(params.transitions) : .cut
+                } else if previousRole == .hook {
+                    switch style {
+                    case .cinematic: transition = .lightLeak
+                    case .chill: transition = .dissolve
+                    case .beat: transition = .zoomPunch
+                    case .flash: transition = .cut
+                    case .story: transition = .zoomPunch
+                    }
+                } else if newDay && chapters {
                     transition = rng.unit() < 0.5 ? .flash : .whip(.left)
                 } else {
                     transition = rng.pick(params.transitions)
@@ -122,7 +264,7 @@ enum ReelPlanner {
                 // Too long for the shots around it? Fall back to something snappier.
                 let room = min(previous.duration, segment.duration) * 0.8
                 if transition.duration > room {
-                    transition = room >= TransitionKind.glitch.duration ? .glitch : .cut
+                    transition = room >= TransitionKind.glitch.duration && style != .chill ? .glitch : .cut
                 }
                 segment.transitionIn = transition
                 if transition != .cut { lastTransition = transition }
@@ -130,27 +272,59 @@ enum ReelPlanner {
             segments[i] = segment
         }
 
-        // 6. Text.
+        let texts = makeTexts(segments: segments, roles: roles, settings: settings, params: params,
+                              placeNames: placeNames, chapters: chapters)
+        return ReelPlan(segments: segments, texts: texts, duration: cursor, beat: beat,
+                        look: settings.look, beatBumps: params.beatBumps, titleLook: params.titleLook)
+    }
+
+    private static func makeTexts(segments: [Segment], roles: [Role], settings: ReelSettings, params: StyleParams,
+                                  placeNames: [Date: String], chapters: Bool) -> [TextOverlay] {
         var texts: [TextOverlay] = []
-        let hookDuration = segments[0].duration
+        let calendar = Calendar.current
+        let hook = segments[0]
         let title = settings.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let subtitle = settings.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // When the title appears, and how long it stays.
+        let titleStart: Double
+        var titleEnd = hook.end - 0.05
+        switch params.titleLook {
+        case .reveal:
+            titleStart = min(1.4, hook.duration * 0.3)
+            // A single-shot reel keeps its title to the end, like the classic summit reels.
+            if segments.count == 1 { titleEnd = hook.end }
+        case .punch: titleStart = 0.05
+        case .type: titleStart = 0.2
+        case .rise: titleStart = 0.15
+        case .elegant: titleStart = 0.5
+        }
+        let titleDuration = max(0.8, titleEnd - titleStart)
+
         if !title.isEmpty {
-            texts.append(TextOverlay(text: title.uppercased(), style: .title,
-                                     start: 0.15, duration: hookDuration - 0.1))
+            let text = params.titleLook == .elegant ? title.capitalized : title.uppercased()
+            texts.append(TextOverlay(text: text, style: .title(params.titleLook),
+                                     start: titleStart, duration: titleDuration,
+                                     behindSubject: params.titleOccludes))
         }
         if !subtitle.isEmpty {
-            texts.append(TextOverlay(text: subtitle.uppercased(), style: .subtitle,
-                                     start: 0.45, duration: hookDuration - 0.4))
+            if params.titleLook == .reveal && !title.isEmpty {
+                texts.append(TextOverlay(text: subtitle.uppercased(), style: .tag,
+                                         start: titleStart + 0.5, duration: titleDuration - 0.5))
+            } else {
+                let text = params.titleLook == .elegant ? subtitle : subtitle.uppercased()
+                texts.append(TextOverlay(text: text, style: .subtitle,
+                                         start: titleStart + 0.35, duration: titleDuration - 0.35))
+            }
         }
-        if settings.showDayLabels && multiDay {
+
+        if chapters {
             let days = Array(Set(segments.dropFirst().map { calendar.startOfDay(for: $0.item.date) })).sorted()
-            var shownDays = Set<Date>()
-            for i in 1..<segments.count {
+            var shown = Set<Date>()
+            for i in 1..<segments.count where roles[i] == .main || roles[i] == .burst {
                 let day = calendar.startOfDay(for: segments[i].item.date)
-                guard !shownDays.contains(day), let number = days.firstIndex(of: day) else { continue }
-                if i == segments.count - 1 && outro != nil { continue }
-                shownDays.insert(day)
+                guard !shown.contains(day), let number = days.firstIndex(of: day) else { continue }
+                shown.insert(day)
                 var label = "DAY \(number + 1)"
                 if let place = placeNames[day], !place.isEmpty {
                     label += "  ·  " + place.uppercased()
@@ -161,31 +335,41 @@ enum ReelPlanner {
                                          duration: min(2.0, max(0.9, available - 0.1))))
             }
         }
-
-        return ReelPlan(segments: segments, texts: texts, duration: cursor, beat: beat,
-                        look: settings.look, beatBumps: params.beatBumps)
+        return texts
     }
 
     // MARK: - Choosing shots
 
     /// Index of the shot the reel opens with.
-    static func pickHook(_ items: [MediaItem]) -> Int {
+    static func pickHook(_ items: [MediaItem], style: ReelStyle = .story) -> Int {
+        guard !items.isEmpty else { return 0 }
         var best = 0
         for i in items.indices where items[i].score > items[best].score {
             best = i
         }
-        // Prefer a strong video for the hook: movement grabs attention.
-        if let video = items.indices.filter({ items[$0].kind == .video && items[$0].duration >= 2.5 })
+        // Prefer a strong video for the hook: movement grabs attention. Cinematic wants one badly.
+        let margin = style == .cinematic ? 0.25 : 0.08
+        let minimumLength = style == .cinematic ? 3.5 : 2.5
+        if let video = items.indices.filter({ items[$0].kind == .video && items[$0].duration >= minimumLength })
             .max(by: { items[$0].score < items[$1].score }),
-           items[video].score > items[best].score - 0.08 {
+           items[video].score > items[best].score - margin {
             return video
         }
         return best
     }
 
+    /// Takes the strongest shot from the last part of the trip out of `items` to end the reel on.
+    private static func closingShot(_ items: inout [MediaItem]) -> MediaItem? {
+        guard !items.isEmpty else { return nil }
+        let tailStart = items.count >= 3 ? Int(Double(items.count) * 0.7) : items.count - 1
+        let tail = items[tailStart...]
+        guard let best = tail.indices.max(by: { items[$0].score < items[$1].score }) else { return nil }
+        return items.remove(at: best)
+    }
+
     /// Picks `count` shots: every day gets a share, and within a day the best shot
     /// from each stretch of time, so the story covers the whole trip.
-    private static func choose(from pool: [MediaItem], count: Int) -> [MediaItem] {
+    static func choose(from pool: [MediaItem], count: Int, value: (MediaItem) -> Double) -> [MediaItem] {
         guard count < pool.count else { return pool }
         guard count > 0 else { return [] }
         let calendar = Calendar.current
@@ -197,13 +381,22 @@ enum ReelPlanner {
         var quotas = days.map { day -> Int in
             max(1, Int((Double(count) * Double(byDay[day]!.count) / Double(pool.count)).rounded()))
         }
-        // Make the quotas add up to `count`.
         while quotas.reduce(0, +) > count, let i = quotas.indices.max(by: { quotas[$0] < quotas[$1] }), quotas[i] > 1 {
             quotas[i] -= 1
         }
+        if quotas.reduce(0, +) > count {
+            // More days than shots: keep the days with the best shots.
+            let ranked = days.indices.sorted { a, b in
+                (byDay[days[a]]!.map(value).max() ?? 0) > (byDay[days[b]]!.map(value).max() ?? 0)
+            }
+            for (rank, i) in ranked.enumerated() where rank >= count {
+                quotas[i] = 0
+            }
+        }
         while quotas.reduce(0, +) < count {
             guard let i = days.indices.filter({ quotas[$0] < byDay[days[$0]]!.count })
-                .max(by: { Double(byDay[days[$0]]!.count) / Double(quotas[$0]) < Double(byDay[days[$1]]!.count) / Double(quotas[$1]) })
+                .max(by: { Double(byDay[days[$0]]!.count) / Double(max(1, quotas[$0]))
+                         < Double(byDay[days[$1]]!.count) / Double(max(1, quotas[$1])) })
             else { break }
             quotas[i] += 1
         }
@@ -216,7 +409,7 @@ enum ReelPlanner {
             for b in 0..<quota {
                 let lower = dayItems.count * b / quota
                 let upper = max(lower + 1, dayItems.count * (b + 1) / quota)
-                if let best = dayItems[lower..<upper].max(by: { $0.score < $1.score }) {
+                if let best = dayItems[lower..<upper].max(by: { value($0) < value($1) }) {
                     chosen.append(best)
                 }
             }
@@ -236,9 +429,8 @@ enum ReelPlanner {
 
     /// Adjusts beat counts so the body lasts exactly `target` beats (or as close as the clips allow).
     private static func fit(_ beats: inout [Int], _ body: inout [MediaItem], _ burst: inout [Bool],
-                            target: Int, beat: Double, vibe: Vibe) {
-        let photoMin = vibe == .hype ? 1 : 2
-        func minBeats(_ i: Int) -> Int { burst[i] ? 1 : (body[i].kind == .video ? 2 : photoMin) }
+                            target: Int, beat: Double) {
+        func minBeats(_ i: Int) -> Int { burst[i] ? 1 : 2 }
         func maxBeats(_ i: Int) -> Int {
             if body[i].kind == .video {
                 // Never stretch a clip below half speed.
@@ -265,7 +457,6 @@ enum ReelPlanner {
         guardCount = 0
         while total < target && !beats.isEmpty && guardCount < 1000 {
             guardCount += 1
-            // Grow videos first, then the photos that are shortest relative to their limit.
             let candidates = beats.indices.filter { beats[$0] < maxBeats($0) }
             guard let i = candidates.min(by: { a, b in
                 let va = Double(beats[a]) / Double(maxBeats(a)) - (body[a].kind == .video ? 0.2 : 0)
@@ -285,11 +476,23 @@ enum ReelPlanner {
         return area > 0.04 && area < 0.65
     }
 
-    private static func chooseMotion(_ segment: Segment, _ rng: inout SeededRandom) -> MotionKind {
-        if segment.item.kind == .video { return .zoomIn }
-        if segment.isBurst { return rng.unit() < 0.5 ? .zoomIn : .still }
-        var options: [(MotionKind, Double)] = [(.zoomIn, 3), (.zoomOut, 2)]
+    private static func chooseMotion(_ segment: Segment, role: Role, style: ReelStyle,
+                                     rng: inout SeededRandom) -> MotionKind {
         let item = segment.item
+        if item.kind == .video { return .zoomIn }
+        switch role {
+        case .flicker:
+            return .still
+        case .burst:
+            return rng.unit() < 0.5 ? .zoomIn : .still
+        case .hook:
+            return parallaxEligible(item) ? .parallax : .zoomOut
+        case .outro:
+            return .zoomIn
+        case .main:
+            break
+        }
+        var options: [(MotionKind, Double)] = [(.zoomIn, 3), (.zoomOut, 2)]
         let landscape = item.pixelSize.width > item.pixelSize.height * 1.1
         if landscape {
             // Wide shots in a tall frame: glide across them.
@@ -299,17 +502,24 @@ enum ReelPlanner {
             options.append((.pan(dx: 0, dy: rng.unit() < 0.5 ? 1 : -1), 1))
         }
         if parallaxEligible(item) && segment.duration >= 1.2 {
-            options.append((.parallax, 3))
+            options.append((.parallax, style == .cinematic || style == .chill ? 5 : 3))
         }
         return rng.pick(options)
     }
 
-    private static func configureVideo(_ segment: inout Segment, params: VibeParams, rng: inout SeededRandom) {
+    private static func configureVideo(_ segment: inout Segment, role: Role, style: ReelStyle,
+                                       params: StyleParams, rng: inout SeededRandom) {
         let clipLength = max(0.1, segment.item.duration)
         let d = segment.duration
         var speed: SpeedCurve = .constant(1)
-        if rng.unit() < params.rampChance {
-            speed = params.bpm >= 110 ? .ramp(base: 0.85, peak: 2.6) : .ramp(base: 1.25, peak: 0.65)
+        if role != .flicker && d >= 1.4 && rng.unit() < params.rampChance {
+            switch style {
+            case .cinematic, .chill:
+                // Slow-motion ends with a rush through the middle.
+                speed = .ramp(base: 0.55, peak: 1.9)
+            default:
+                speed = .ramp(base: 0.85, peak: 2.6)
+            }
         }
         var needed = speed.sourceOffset(u: d, duration: d) + 0.3
         if needed > clipLength {

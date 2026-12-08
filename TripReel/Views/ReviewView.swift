@@ -24,7 +24,7 @@ struct ReviewView: View {
                 VStack(alignment: .leading, spacing: 26) {
                     topBar
                     hero
-                    vibePicker
+                    stylePicker
                     lengthPicker
                     lookPicker
                     shotsSection
@@ -134,16 +134,27 @@ struct ReviewView: View {
         .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
     }
 
-    private var vibePicker: some View {
+    private var stylePicker: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionLabel(text: "Vibe")
-            HStack(spacing: 10) {
-                ForEach(Vibe.allCases) { vibe in
-                    VibeCard(vibe: vibe, selected: model.settings.vibe == vibe) {
-                        model.settings.vibe = vibe
+            SectionLabel(text: "Style")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(ReelStyle.allCases) { style in
+                        StyleCard(style: style, image: heroImage,
+                                  title: model.settings.title.isEmpty ? "TRIP" : model.settings.title,
+                                  selected: model.settings.style == style) {
+                            Theme.haptic()
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) {
+                                model.selectStyle(style)
+                            }
+                        }
                     }
                 }
+                .padding(.vertical, 4)
             }
+            Text(model.settings.style.blurb)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(Theme.secondaryText)
         }
     }
 
@@ -151,7 +162,7 @@ struct ReviewView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel(text: "Length")
             HStack(spacing: 8) {
-                ForEach([15, 30, 45, 60], id: \.self) { seconds in
+                ForEach([10, 15, 20, 30, 60], id: \.self) { seconds in
                     Chip(title: "\(seconds)s", selected: model.settings.lengthSeconds == seconds) {
                         model.settings.lengthSeconds = seconds
                     }
@@ -269,58 +280,105 @@ enum LookPreview {
     }
 }
 
-private struct VibeCard: View {
-    let vibe: Vibe
+/// A mini 9:16 poster of the opening shot with the title set in the style's typography.
+private struct StyleCard: View {
+    let style: ReelStyle
+    let image: UIImage?
+    let title: String
     let selected: Bool
     let action: () -> Void
 
-    private var icon: String {
-        switch vibe {
-        case .chill: return "leaf.fill"
-        case .upbeat: return "sun.max.fill"
-        case .hype: return "flame.fill"
-        }
-    }
-
-    private var blurb: String {
-        switch vibe {
-        case .chill: return "Slow & dreamy"
-        case .upbeat: return "Bright & bouncy"
-        case .hype: return "Fast & punchy"
-        }
-    }
-
     var body: some View {
-        Button {
-            Theme.haptic()
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.75)) { action() }
-        } label: {
+        Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(selected ? AnyShapeStyle(Color.white) : AnyShapeStyle(Theme.sunsetDiagonal))
-                Text(vibe.title)
-                    .font(.system(size: 17, weight: .heavy, design: .rounded))
-                Text(blurb)
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(selected ? .white.opacity(0.85) : Theme.secondaryText)
-                Text("\(Int(vibe.params.bpm)) BPM")
-                    .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(selected ? .white.opacity(0.85) : Theme.secondaryText)
+                ZStack {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Theme.sunsetDiagonal.opacity(0.5)
+                    }
+                    LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.45)],
+                                   startPoint: .top, endPoint: .bottom)
+                    titleSample
+                        .padding(.horizontal, 6)
+                    VStack {
+                        HStack {
+                            Image(systemName: style.icon)
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(6)
+                                .background(.ultraThinMaterial, in: Circle())
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .padding(6)
+                }
+                .frame(width: 112, height: 199)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(selected ? AnyShapeStyle(Theme.sunset) : AnyShapeStyle(Theme.cardBorder),
+                                lineWidth: selected ? 3 : 1)
+                )
+                .shadow(color: selected ? Theme.sunsetColors[1].opacity(0.45) : .clear, radius: 12)
+                .scaleEffect(selected ? 1.0 : 0.95)
+
+                Text(style.title)
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(selected ? .white : Theme.secondaryText)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(selected ? AnyShapeStyle(Theme.sunsetDiagonal) : AnyShapeStyle(Theme.card))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(selected ? Color.clear : Theme.cardBorder)
-            )
-            .scaleEffect(selected ? 1.0 : 0.97)
         }
         .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private var titleSample: some View {
+        let word = title.trimmingCharacters(in: .whitespaces)
+        switch style {
+        case .cinematic:
+            VStack {
+                Text(word.uppercased())
+                    .font(.custom("Anton-Regular", size: 30))
+                    .minimumScaleFactor(0.3)
+                    .lineLimit(1)
+                    .shadow(radius: 4)
+                    .padding(.top, 40)
+                Spacer()
+            }
+        case .flash:
+            Text(word.uppercased())
+                .font(.custom("Anton-Regular", size: 28))
+                .minimumScaleFactor(0.3)
+                .lineLimit(1)
+                .shadow(radius: 4)
+        case .beat:
+            VStack(spacing: 2) {
+                Text(word.uppercased())
+                    .font(.custom("BebasNeue-Regular", size: 32))
+                    .minimumScaleFactor(0.3)
+                    .lineLimit(1)
+                Rectangle().fill(.white).frame(height: 2)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .shadow(radius: 4)
+        case .story:
+            Text(word.uppercased())
+                .font(.system(size: 22, weight: .heavy))
+                .minimumScaleFactor(0.3)
+                .lineLimit(1)
+                .shadow(radius: 4)
+        case .chill:
+            VStack {
+                Spacer()
+                Text(word.capitalized)
+                    .font(.custom("Didot-Italic", size: 24))
+                    .minimumScaleFactor(0.3)
+                    .lineLimit(1)
+                    .shadow(radius: 4)
+                    .padding(.bottom, 60)
+            }
+        }
     }
 }
 

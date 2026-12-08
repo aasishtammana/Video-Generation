@@ -1,24 +1,31 @@
 import CoreImage
 import UIKit
 
-/// Draws the animated titles: the intro title (letters rise in one by one),
-/// the subtitle under it, and the "DAY 2 · PLACE" chapter labels.
+/// Draws the animated text: the opening title in one of five looks, its subtitle or
+/// vertical tag, and the "DAY 2 · PLACE" chapter labels.
 final class TextRenderer {
     private var cache: [String: CIImage] = [:]
     private var layouts: [String: TitleLayout] = [:]
 
+    /// Where the title ended up on the last frame, for placing the tag and subtitle.
+    private var titleRect: CGRect?
+
     private struct TitleLayout {
         var letters: [CIImage?]
         var offsets: [CGFloat]
+        var word: CIImage?
         var totalWidth: CGFloat
-        var font: UIFont
+        var height: CGFloat
+        var fontName: String
+        var size: CGFloat
+        var kern: CGFloat
     }
 
-    private static let shadowPad: CGFloat = 30
+    static let pad: CGFloat = 30
 
     // MARK: Fonts
 
-    private static func font(_ name: String, _ size: CGFloat, fallback: UIFont.Weight) -> UIFont {
+    static func font(_ name: String, _ size: CGFloat, fallback: UIFont.Weight = .heavy) -> UIFont {
         UIFont(name: name, size: size) ?? UIFont.systemFont(ofSize: size, weight: fallback)
     }
 
@@ -26,134 +33,309 @@ final class TextRenderer {
         [.font: font, .kern: kern, .foregroundColor: UIColor.white.withAlphaComponent(alpha)]
     }
 
+    private struct TitleSpec {
+        var fontName: String
+        var maxSize: CGFloat
+        var minSize: CGFloat
+        var kernRatio: CGFloat
+        var maxWidth: CGFloat
+        var centerY: CGFloat      // fraction of the frame height, from the bottom
+        var shadow: Bool
+    }
+
+    private static func spec(for look: TitleLook) -> TitleSpec {
+        switch look {
+        case .reveal:
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 250, minSize: 80, kernRatio: 0.02,
+                             maxWidth: FX.width - 110, centerY: 0.66, shadow: true)
+        case .punch:
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 210, minSize: 70, kernRatio: 0.01,
+                             maxWidth: FX.width - 120, centerY: 0.52, shadow: true)
+        case .type:
+            return TitleSpec(fontName: "BebasNeue-Regular", maxSize: 220, minSize: 80, kernRatio: 0.04,
+                             maxWidth: FX.width - 140, centerY: 0.54, shadow: true)
+        case .rise:
+            return TitleSpec(fontName: "AvenirNext-Heavy", maxSize: 150, minSize: 64, kernRatio: 0.06,
+                             maxWidth: FX.width - 120, centerY: 0.53, shadow: true)
+        case .elegant:
+            return TitleSpec(fontName: "Didot-Italic", maxSize: 130, minSize: 56, kernRatio: 0.02,
+                             maxWidth: FX.width - 160, centerY: 0.44, shadow: true)
+        }
+    }
+
     // MARK: Drawing
 
     /// The string as a CIImage with a soft shadow; extent starts at the origin.
-    private func image(_ text: String, attributes: [NSAttributedString.Key: Any], key: String) -> CIImage? {
+    private func image(_ text: String, attributes: [NSAttributedString.Key: Any], key: String,
+                       shadow: Bool = true) -> CIImage? {
         if let cached = cache[key] { return cached }
         let string = NSAttributedString(string: text, attributes: attributes)
         let size = string.size()
-        let pad = Self.shadowPad
+        let pad = Self.pad
         let canvas = CGSize(width: ceil(size.width + pad * 2), height: ceil(size.height + pad * 2))
-        guard canvas.width > 0, canvas.height > 0 else { return nil }
+        guard canvas.width > 1, canvas.height > 1 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
         let rendered = UIGraphicsImageRenderer(size: canvas, format: format).image { context in
-            context.cgContext.setShadow(offset: CGSize(width: 0, height: 3), blur: 16,
-                                        color: UIColor.black.withAlphaComponent(0.45).cgColor)
+            if shadow {
+                context.cgContext.setShadow(offset: CGSize(width: 0, height: 3), blur: 18,
+                                            color: UIColor.black.withAlphaComponent(0.4).cgColor)
+            }
             string.draw(at: CGPoint(x: pad, y: pad))
         }
         guard let cgImage = rendered.cgImage else { return nil }
         let result = CIImage(cgImage: cgImage)
+        if cache.count > 400 { cache.removeAll() }
         cache[key] = result
         return result
     }
 
-    private func titleLayout(_ text: String) -> TitleLayout {
-        if let layout = layouts[text] { return layout }
-        var size: CGFloat = 150
-        var font = Self.font("AvenirNext-Heavy", size, fallback: .black)
-        let kernRatio: CGFloat = 0.06
-        while size > 64 {
-            font = Self.font("AvenirNext-Heavy", size, fallback: .black)
-            let width = NSAttributedString(string: text, attributes: Self.attributes(font: font, kern: size * kernRatio)).size().width
-            if width <= FX.width - 120 { break }
+    private func titleLayout(_ text: String, look: TitleLook) -> TitleLayout {
+        let key = "\(look)|\(text)"
+        if let layout = layouts[key] { return layout }
+        let spec = Self.spec(for: look)
+        var size = spec.maxSize
+        var font = Self.font(spec.fontName, size)
+        while size > spec.minSize {
+            font = Self.font(spec.fontName, size)
+            let width = NSAttributedString(string: text, attributes: Self.attributes(font: font, kern: size * spec.kernRatio))
+                .size().width
+            if width <= spec.maxWidth { break }
             size -= 6
         }
-        let attrs = Self.attributes(font: font, kern: size * kernRatio)
+        let kern = size * spec.kernRatio
+        let attrs = Self.attributes(font: font, kern: kern)
         let characters = Array(text)
         var letters: [CIImage?] = []
         var offsets: [CGFloat] = []
+        var height: CGFloat = 0
         for i in characters.indices {
-            let prefix = String(characters[0..<i])
-            offsets.append(NSAttributedString(string: prefix, attributes: attrs).size().width)
+            offsets.append(NSAttributedString(string: String(characters[0..<i]), attributes: attrs).size().width)
             let character = String(characters[i])
             if character.trimmingCharacters(in: .whitespaces).isEmpty {
                 letters.append(nil)
             } else {
-                letters.append(image(character, attributes: attrs, key: "t|\(size)|\(character)"))
+                let letter = image(character, attributes: attrs, key: "L|\(spec.fontName)|\(size)|\(character)",
+                                   shadow: spec.shadow)
+                height = max(height, letter?.extent.height ?? 0)
+                letters.append(letter)
             }
         }
+        let word = image(text, attributes: attrs, key: "W|\(spec.fontName)|\(size)|\(text)", shadow: spec.shadow)
         let total = NSAttributedString(string: text, attributes: attrs).size().width
-        let layout = TitleLayout(letters: letters, offsets: offsets, totalWidth: total, font: font)
-        layouts[text] = layout
+        let layout = TitleLayout(letters: letters, offsets: offsets, word: word, totalWidth: total,
+                                 height: height > 0 ? height : (word?.extent.height ?? 0),
+                                 fontName: spec.fontName, size: size, kern: kern)
+        layouts[key] = layout
         return layout
     }
 
-    // MARK: Animation
+    // MARK: Layers
 
-    /// Draws every overlay that is on screen at time `t` over `frame`.
-    func draw(_ overlays: [TextOverlay], at t: Double, over frame: CIImage) -> CIImage {
-        var out = frame
-        for overlay in overlays {
+    /// The text on screen at `t`, split into what goes behind the subject and what goes in front.
+    func layers(_ overlays: [TextOverlay], at t: Double, beat: Double,
+                reelDuration: Double) -> (behind: CIImage?, front: CIImage?) {
+        var behind: CIImage? = nil
+        var front: CIImage? = nil
+        // Titles first so tags and subtitles can line up with them.
+        let ordered = overlays.sorted { a, b in
+            if case .title = a.style, !isTitle(b) { return true }
+            return false
+        }
+        for overlay in ordered {
             let local = t - overlay.start
             guard local >= 0, local < overlay.duration else { continue }
+            let keepsToEnd = overlay.start + overlay.duration >= reelDuration - 0.05
+            let layer: CIImage?
             switch overlay.style {
-            case .title:
-                out = drawTitle(overlay, local: local, over: out)
+            case .title(let look):
+                layer = drawTitle(overlay, look: look, local: local, beat: beat, keepsToEnd: keepsToEnd)
             case .subtitle:
-                out = drawSubtitle(overlay, local: local, over: out)
+                layer = drawSubtitle(overlay, local: local, keepsToEnd: keepsToEnd)
+            case .tag:
+                layer = drawTag(overlay, local: local, keepsToEnd: keepsToEnd)
             case .chapter:
-                out = drawChapter(overlay, local: local, over: out)
+                layer = drawChapter(overlay, local: local)
+            }
+            guard let layer else { continue }
+            if overlay.behindSubject {
+                behind = behind.map { layer.composited(over: $0) } ?? layer
+            } else {
+                front = front.map { layer.composited(over: $0) } ?? layer
             }
         }
-        return out
+        return (behind, front)
     }
 
-    private func exitAmount(_ overlay: TextOverlay, local: Double, length: Double = 0.3) -> Double {
-        FX.clamp((local - (overlay.duration - length)) / length)
+    private func isTitle(_ overlay: TextOverlay) -> Bool {
+        if case .title = overlay.style { return true }
+        return false
     }
 
-    private func drawTitle(_ overlay: TextOverlay, local: Double, over frame: CIImage) -> CIImage {
-        let layout = titleLayout(overlay.text)
-        let baseY = FX.height * 0.53
-        let startX = (FX.width - layout.totalWidth) / 2 - Self.shadowPad
-        let exit = FX.easeIn(exitAmount(overlay, local: local))
-        let drift = CGFloat(1 + 0.04 * local / max(overlay.duration, 0.1))
-        var out = frame
-        for (i, letterImage) in layout.letters.enumerated() {
-            guard let letter = letterImage else { continue }
-            let q = FX.clamp((local - Double(i) * 0.045) / 0.42)
-            guard q > 0 else { continue }
-            let rise = CGFloat(1 - FX.easeOutBack(q)) * -70
-            let alpha = FX.clamp(q * 2.2) * (1 - exit)
-            let lift = CGFloat(exit) * 50
-            var placed = FX.translated(letter, x: startX + layout.offsets[i], y: baseY + rise + lift)
-            placed = FX.scaled(placed, by: drift, around: CGPoint(x: FX.width / 2, y: baseY))
-            out = FX.opacity(placed, alpha).composited(over: out)
+    private func exitAmount(_ overlay: TextOverlay, local: Double, length: Double, keepsToEnd: Bool) -> Double {
+        if keepsToEnd { return 0 }
+        return FX.clamp((local - (overlay.duration - length)) / length)
+    }
+
+    // MARK: Titles
+
+    private func drawTitle(_ overlay: TextOverlay, look: TitleLook, local: Double, beat: Double,
+                           keepsToEnd: Bool) -> CIImage? {
+        let layout = titleLayout(overlay.text, look: look)
+        let spec = Self.spec(for: look)
+        let centerY = FX.height * spec.centerY
+        let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
+        let originY = centerY - layout.height / 2
+        titleRect = CGRect(x: originX + Self.pad, y: originY + Self.pad * 0.6,
+                           width: layout.totalWidth, height: layout.height - Self.pad * 1.6)
+
+        switch look {
+        case .reveal:
+            // Letters dissolve in out of order, out of a blur; the word then settles slowly.
+            let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
+            let count = max(1, layout.letters.count)
+            let settle = CGFloat(1.035 - 0.035 * FX.easeOut(local / 2.5))
+            var out: CIImage? = nil
+            for (i, letterImage) in layout.letters.enumerated() {
+                guard let letter = letterImage else { continue }
+                let order = (i * 7 + 3) % count
+                let q = FX.clamp((local - Double(order) * 0.05) / 0.6)
+                guard q > 0 else { continue }
+                let e = FX.easeOut(q)
+                var placed = FX.translated(letter, x: originX + layout.offsets[i], y: originY)
+                placed = FX.gaussian(placed, sigma: 14 * (1 - e) + 10 * exit)
+                placed = FX.opacity(placed, e * (1 - exit))
+                out = out.map { placed.composited(over: $0) } ?? placed
+            }
+            return out.map { FX.scaled($0, by: settle, around: CGPoint(x: FX.width / 2, y: centerY)) }
+
+        case .punch:
+            guard let word = layout.word else { return nil }
+            let q = FX.clamp(local / 0.28)
+            let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.18, keepsToEnd: keepsToEnd))
+            var scale = 1.8 - 0.8 * FX.easeOutBack(q) + 0.3 * exit
+            if local > 0.35 && beat > 0 {
+                let since = local.truncatingRemainder(dividingBy: beat)
+                scale *= 1 + 0.05 * exp(-since / 0.08)
+            }
+            var placed = FX.translated(word, x: originX, y: originY)
+            placed = FX.scaled(placed, by: CGFloat(scale), around: CGPoint(x: FX.width / 2, y: centerY))
+            return FX.opacity(placed, FX.clamp(local / 0.1) * (1 - exit))
+
+        case .type:
+            let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.22, keepsToEnd: keepsToEnd))
+            var out: CIImage? = nil
+            var shown = 0
+            for (i, letterImage) in layout.letters.enumerated() {
+                let appear = Double(i) * 0.06
+                guard local >= appear else { break }
+                shown = i + 1
+                guard let letter = letterImage else { continue }
+                let q = FX.clamp((local - appear) / 0.05)
+                let placed = FX.opacity(FX.translated(letter, x: originX + layout.offsets[i], y: originY), q * (1 - exit))
+                out = out.map { placed.composited(over: $0) } ?? placed
+            }
+            // Underline grows once the word is typed.
+            let typed = Double(layout.letters.count) * 0.06
+            let lineQ = FX.easeInOut((local - typed) / 0.35)
+            if lineQ > 0 {
+                let width = layout.totalWidth * CGFloat(lineQ)
+                let line = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+                    .cropped(to: CGRect(x: (FX.width - layout.totalWidth) / 2, y: originY + Self.pad - 6,
+                                        width: width, height: 7))
+                let faded = FX.opacity(line, 1 - exit)
+                out = out.map { faded.composited(over: $0) } ?? faded
+            }
+            // Blinking cursor while typing.
+            if shown < layout.letters.count || local < typed + 0.3 {
+                let x = originX + Self.pad + (shown < layout.offsets.count ? layout.offsets[shown] : layout.totalWidth)
+                if Int(local / 0.25) % 2 == 0 {
+                    let cursor = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+                        .cropped(to: CGRect(x: x + 4, y: originY + Self.pad * 0.8, width: 8, height: layout.height - Self.pad * 1.8))
+                    out = out.map { cursor.composited(over: $0) } ?? cursor
+                }
+            }
+            return out
+
+        case .rise:
+            let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.3, keepsToEnd: keepsToEnd))
+            let drift = CGFloat(1 + 0.04 * local / max(overlay.duration, 0.1))
+            var out: CIImage? = nil
+            for (i, letterImage) in layout.letters.enumerated() {
+                guard let letter = letterImage else { continue }
+                let q = FX.clamp((local - Double(i) * 0.045) / 0.42)
+                guard q > 0 else { continue }
+                let rise = CGFloat(1 - FX.easeOutBack(q)) * -70
+                let lift = CGFloat(exit) * 50
+                var placed = FX.translated(letter, x: originX + layout.offsets[i], y: originY + rise + lift)
+                placed = FX.scaled(placed, by: drift, around: CGPoint(x: FX.width / 2, y: centerY))
+                placed = FX.opacity(placed, FX.clamp(q * 2.2) * (1 - exit))
+                out = out.map { placed.composited(over: $0) } ?? placed
+            }
+            return out
+
+        case .elegant:
+            // Letter spacing relaxes while the word fades in out of a soft blur.
+            let q = FX.easeOut(local / 1.8)
+            let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.5, keepsToEnd: keepsToEnd))
+            let extraKern = CGFloat((1 - q) * 22).rounded()
+            let font = Self.font(layout.fontName, layout.size)
+            guard let word = image(overlay.text, attributes: Self.attributes(font: font, kern: layout.kern + extraKern),
+                                   key: "E|\(layout.size)|\(extraKern)|\(overlay.text)") else { return nil }
+            let x = (FX.width - word.extent.width) / 2
+            var placed = FX.translated(word, x: x, y: originY)
+            placed = FX.gaussian(placed, sigma: 8 * (1 - q) + 6 * exit)
+            return FX.opacity(placed, FX.clamp(local / 1.0) * (1 - exit))
         }
-        return out
     }
 
-    private func drawSubtitle(_ overlay: TextOverlay, local: Double, over frame: CIImage) -> CIImage {
-        let font = Self.font("AvenirNext-DemiBold", 44, fallback: .semibold)
+    private func drawSubtitle(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
+        let font = Self.font("AvenirNext-DemiBold", 42, fallback: .semibold)
         guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: 12, alpha: 0.92),
-                                key: "s|\(overlay.text)") else { return frame }
+                                key: "S|\(overlay.text)") else { return nil }
         let q = FX.easeOut(local / 0.5)
-        let exit = FX.easeIn(exitAmount(overlay, local: local))
+        let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.3, keepsToEnd: keepsToEnd))
         let x = (FX.width - image.extent.width) / 2
-        let y = FX.height * 0.53 - 90 + CGFloat(1 - q) * -24 + CGFloat(exit) * 40
-        let placed = FX.translated(image, x: x, y: y)
-        return FX.opacity(placed, q * (1 - exit)).composited(over: frame)
+        let below = (titleRect?.minY ?? FX.height * 0.5) - image.extent.height - 6
+        let y = below + CGFloat(1 - q) * -24 + CGFloat(exit) * 40
+        return FX.opacity(FX.translated(image, x: x, y: y), q * (1 - exit))
     }
 
-    private func drawChapter(_ overlay: TextOverlay, local: Double, over frame: CIImage) -> CIImage {
+    /// Small vertical text standing at the right end of a Cinematic title.
+    private func drawTag(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
+        guard let title = titleRect else { return nil }
+        let size = max(30, min(56, title.height * 0.24))
+        let font = Self.font("BebasNeue-Regular", size)
+        guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: 2),
+                                key: "T|\(size)|\(overlay.text)") else { return nil }
+        // Rotate to read bottom-to-top.
+        let rotated = image.transformed(by: CGAffineTransform(rotationAngle: .pi / 2))
+        let normalised = rotated.transformed(by: CGAffineTransform(translationX: -rotated.extent.minX,
+                                                                    y: -rotated.extent.minY))
+        let q = FX.easeOut(local / 0.5)
+        let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
+        let x = title.maxX - Self.pad + 6
+        let y = title.maxY - normalised.extent.height + Self.pad + CGFloat(1 - q) * 30
+        return FX.opacity(FX.translated(normalised, x: x, y: y), q * (1 - exit))
+    }
+
+    private func drawChapter(_ overlay: TextOverlay, local: Double) -> CIImage? {
         let font = Self.font("AvenirNext-Bold", 46, fallback: .bold)
         guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: 7),
-                                key: "c|\(overlay.text)") else { return frame }
+                                key: "C|\(overlay.text)") else { return nil }
         let q = FX.easeOut(local / 0.35)
-        let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.25))
-        let x: CGFloat = 70 - Self.shadowPad + CGFloat(1 - q) * -50 + CGFloat(exit) * -30
+        let exit = FX.easeIn(FX.clamp((local - (overlay.duration - 0.25)) / 0.25))
+        let x: CGFloat = 70 - Self.pad + CGFloat(1 - q) * -50 + CGFloat(exit) * -30
         let y: CGFloat = FX.height * 0.74
-        var out = FX.opacity(FX.translated(image, x: x, y: y), q * (1 - exit)).composited(over: frame)
+        var out = FX.opacity(FX.translated(image, x: x, y: y), q * (1 - exit))
 
         // Accent line that draws itself under the label.
         let lineQ = FX.easeInOut((local - 0.1) / 0.45)
-        let lineWidth = (image.extent.width - Self.shadowPad * 2) * CGFloat(lineQ)
+        let lineWidth = (image.extent.width - Self.pad * 2) * CGFloat(lineQ)
         if lineWidth > 1 {
             let line = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
-                .cropped(to: CGRect(x: x + Self.shadowPad, y: y + Self.shadowPad - 14, width: lineWidth, height: 5))
+                .cropped(to: CGRect(x: x + Self.pad, y: y + Self.pad - 14, width: lineWidth, height: 5))
             out = FX.opacity(line, 0.9 * (1 - exit)).composited(over: out)
         }
         return out

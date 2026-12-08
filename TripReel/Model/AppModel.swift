@@ -29,7 +29,7 @@ final class AppModel: ObservableObject {
     var heroItem: MediaItem? {
         let chosen = items.filter { included.contains($0.id) }
         guard !chosen.isEmpty else { return nil }
-        return chosen[ReelPlanner.pickHook(chosen)]
+        return chosen[ReelPlanner.pickHook(chosen, style: settings.style)]
     }
 
     /// "12 blurry · 30 similar · 3 too dark"
@@ -91,7 +91,7 @@ final class AppModel: ObservableObject {
                 settings.title = topPlace ?? "Trip"
             }
             if settings.subtitle.isEmpty {
-                settings.subtitle = dateSubtitle()
+                settings.subtitle = altitudeSubtitle() ?? dateSubtitle()
             }
             phase = .review
         }
@@ -123,6 +123,29 @@ final class AppModel: ObservableObject {
         }
         placeNames = names
         return counts.max { $0.value < $1.value }?.key
+    }
+
+    /// "13,123 FT" when the opening shot was taken somewhere high up (it's a classic for mountain reels).
+    private func altitudeSubtitle() -> String? {
+        guard let location = heroItem?.location, location.verticalAccuracy >= 0, location.altitude > 900 else {
+            return nil
+        }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 0
+        if Locale.current.measurementSystem == .metric {
+            return (formatter.string(from: NSNumber(value: location.altitude)) ?? "\(Int(location.altitude))") + " M"
+        }
+        let feet = location.altitude * 3.28084
+        return (formatter.string(from: NSNumber(value: feet)) ?? "\(Int(feet))") + " FT"
+    }
+
+    /// Switches style and applies its suggested length and labels.
+    func selectStyle(_ style: ReelStyle) {
+        guard settings.style != style else { return }
+        settings.style = style
+        settings.lengthSeconds = style.suggestedLength
+        settings.showDayLabels = style.suggestsDayLabels
     }
 
     private func dateSubtitle() -> String {

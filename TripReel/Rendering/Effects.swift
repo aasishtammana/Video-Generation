@@ -152,6 +152,24 @@ enum FX {
         return colorMatrix(image, r: k, g: k, b: k)
     }
 
+    /// A warm glow that sweeps across the frame (film light leak), strongest mid-way.
+    static func lightLeak(_ image: CIImage, progress p: Double) -> CIImage {
+        let strength = sin(Double.pi * clamp(p))
+        guard strength > 0.01 else { return image }
+        let x = -200 + (width + 400) * CGFloat(easeInOut(p))
+        let y = height * 0.62
+        let glow = CIFilter(name: "CIRadialGradient", parameters: [
+            "inputCenter": CIVector(x: x, y: y),
+            "inputRadius0": 80.0,
+            "inputRadius1": 900.0,
+            "inputColor0": CIColor(red: 1.0 * strength, green: 0.55 * strength, blue: 0.2 * strength, alpha: 1),
+            "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 1),
+        ])?.outputImage?.cropped(to: canvas)
+        guard let glow else { return image }
+        let lifted = glow.applyingFilter("CIAdditionCompositing", parameters: ["inputBackgroundImage": image])
+        return flash(lifted, amount: 0.12 * strength)
+    }
+
     /// Red/blue channel split, the "glitch" look.
     static func rgbSplit(_ image: CIImage, offset: CGFloat) -> CIImage {
         guard offset > 0.5 else { return image }

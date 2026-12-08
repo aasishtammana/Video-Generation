@@ -31,7 +31,7 @@ struct PreviewView: View {
                 .frame(maxHeight: .infinity)
                 .padding(.horizontal, 24)
 
-                Text("Cuts land on a \(Int(model.settings.vibe.params.bpm)) BPM beat. Add a song with a similar tempo in Instagram.")
+                Text("Cuts land on a \(Int(model.settings.style.params.bpm)) BPM beat. Add a song with a similar tempo in Instagram.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(Theme.secondaryText)
                     .multilineTextAlignment(.center)

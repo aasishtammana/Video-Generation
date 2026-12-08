@@ -6,62 +6,104 @@ import CoreGraphics
 
 // MARK: - User-facing options
 
-enum Vibe: String, CaseIterable, Identifiable {
-    case chill, upbeat, hype
+/// Edit styles, each modelled on a kind of travel reel that is trending on Instagram.
+enum ReelStyle: String, CaseIterable, Identifiable {
+    /// One or two long, slow shots, speed ramps and a huge place-name reveal behind you.
+    case cinematic
+    /// A hook, then a flicker of dozens of shots (3 frames each), then a calm landing.
+    case flash
+    /// A hook, then one cut on every beat.
+    case beat
+    /// Day-by-day road-trip story with chapter labels and a mix of transitions.
+    case story
+    /// Soft, slow and dreamy, with dissolves and an elegant title.
+    case chill
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .chill: return "Chill"
-        case .upbeat: return "Upbeat"
-        case .hype: return "Hype"
+        case .cinematic: return "Cinematic"
+        case .flash: return "Flash"
+        case .beat: return "Beat Sync"
+        case .story: return "Story"
+        case .chill: return "Dreamy"
         }
     }
 
-    var params: VibeParams {
+    var blurb: String {
         switch self {
+        case .cinematic: return "Long shots, speed ramps, giant title behind you"
+        case .flash: return "Hook, then a flicker of every shot"
+        case .beat: return "A cut on every beat"
+        case .story: return "Day by day, with place labels"
+        case .chill: return "Slow, soft and dreamy"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .cinematic: return "mountain.2.fill"
+        case .flash: return "bolt.fill"
+        case .beat: return "metronome.fill"
+        case .story: return "map.fill"
+        case .chill: return "cloud.sun.fill"
+        }
+    }
+
+    /// Length that suits the style best (seconds).
+    var suggestedLength: Int {
+        switch self {
+        case .cinematic: return 10
+        case .flash: return 15
+        case .beat: return 15
+        case .story: return 30
+        case .chill: return 20
+        }
+    }
+
+    var suggestsDayLabels: Bool { self == .story }
+
+    var params: StyleParams {
+        switch self {
+        case .cinematic:
+            return StyleParams(bpm: 80, titleLook: .reveal, titleOccludes: true,
+                               transitions: [(.dissolve, 3), (.lightLeak, 2), (.cut, 1)],
+                               rampChance: 0.8, beatBumps: false)
+        case .flash:
+            return StyleParams(bpm: 120, titleLook: .punch, titleOccludes: true,
+                               transitions: [(.cut, 3), (.zoomPunch, 2), (.whip(.left), 1), (.flash, 1), (.flip, 1)],
+                               rampChance: 0.4, beatBumps: true)
+        case .beat:
+            return StyleParams(bpm: 128, titleLook: .type, titleOccludes: false,
+                               transitions: [(.cut, 6), (.zoomPunch, 2), (.whip(.left), 1), (.whip(.up), 1),
+                                             (.flip, 1), (.glitch, 1), (.flash, 1)],
+                               rampChance: 0.3, beatBumps: true)
+        case .story:
+            return StyleParams(bpm: 120, titleLook: .rise, titleOccludes: true,
+                               transitions: [(.cut, 3), (.zoomPunch, 2), (.whip(.left), 2), (.whip(.up), 1),
+                                             (.flip, 1), (.spin, 1), (.flash, 1), (.lightLeak, 1)],
+                               rampChance: 0.45, beatBumps: false)
         case .chill:
-            return VibeParams(
-                bpm: 90,
-                photoBeats: [3, 3, 4],
-                videoBeats: [4, 5, 6],
-                burstChance: 0.0,
-                transitions: [(.dissolve, 4), (.zoomPunch, 1), (.whip(.left), 1), (.cut, 2)],
-                rampChance: 0.25,
-                beatBumps: false
-            )
-        case .upbeat:
-            return VibeParams(
-                bpm: 120,
-                photoBeats: [2, 2, 3],
-                videoBeats: [3, 4, 5],
-                burstChance: 0.25,
-                transitions: [(.cut, 3), (.zoomPunch, 2), (.whip(.left), 1), (.whip(.up), 1),
-                              (.flash, 1), (.spin, 1), (.dissolve, 1)],
-                rampChance: 0.45,
-                beatBumps: false
-            )
-        case .hype:
-            return VibeParams(
-                bpm: 128,
-                photoBeats: [1, 2, 2],
-                videoBeats: [2, 3, 4],
-                burstChance: 0.45,
-                transitions: [(.cut, 3), (.zoomPunch, 2), (.whip(.left), 1), (.whip(.right), 1),
-                              (.whip(.up), 1), (.flash, 2), (.glitch, 1), (.spin, 2)],
-                rampChance: 0.65,
-                beatBumps: true
-            )
+            return StyleParams(bpm: 90, titleLook: .elegant, titleOccludes: false,
+                               transitions: [(.dissolve, 4), (.lightLeak, 2), (.cut, 1)],
+                               rampChance: 0.3, beatBumps: false)
         }
     }
 }
 
-struct VibeParams {
+enum TitleLook: Equatable {
+    case reveal     // huge condensed letters dissolving in (Cinematic)
+    case punch      // big word slamming in (Flash)
+    case type       // typewriter letters with an underline (Beat)
+    case rise       // letters rising one by one (Story)
+    case elegant    // airy serif fading in with widening spacing (Dreamy)
+}
+
+struct StyleParams {
     var bpm: Double
-    var photoBeats: [Int]
-    var videoBeats: [Int]
-    var burstChance: Double
+    var titleLook: TitleLook
+    var titleOccludes: Bool
     var transitions: [(TransitionKind, Double)]
     var rampChance: Double
     var beatBumps: Bool
@@ -87,12 +129,12 @@ enum Look: String, CaseIterable, Identifiable {
 struct ReelSettings {
     var startDate: Date = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
     var endDate: Date = Date()
-    var vibe: Vibe = .upbeat
+    var style: ReelStyle = .cinematic
     var look: Look = .natural
-    var lengthSeconds: Int = 30
+    var lengthSeconds: Int = 10
     var title: String = ""
     var subtitle: String = ""
-    var showDayLabels: Bool = true
+    var showDayLabels: Bool = false
     var seed: UInt64 = 1
 }
 
@@ -154,6 +196,8 @@ enum TransitionKind: Equatable {
     case flash
     case glitch
     case dissolve
+    case flip        // the "upside-down" roll
+    case lightLeak   // warm light washes across while dissolving
 
     /// Total length of the transition, centred on the cut.
     var duration: Double {
@@ -165,6 +209,8 @@ enum TransitionKind: Equatable {
         case .flash: return 0.26
         case .glitch: return 0.20
         case .dissolve: return 0.55
+        case .flip: return 0.42
+        case .lightLeak: return 0.7
         }
     }
 }
@@ -223,10 +269,11 @@ struct Segment {
     var end: Double { start + duration }
 }
 
-enum TextStyle {
-    case title          // big intro title, letters drop in
-    case subtitle       // small line under the title
-    case chapter        // "DAY 2 · KYOTO" label
+enum TextStyle: Equatable {
+    case title(TitleLook)   // the opening title
+    case subtitle           // small line under the title
+    case tag                // small vertical text at the end of a Cinematic title ("13,123 FT")
+    case chapter            // "DAY 2 · KYOTO" label
 }
 
 struct TextOverlay {
@@ -234,6 +281,8 @@ struct TextOverlay {
     var style: TextStyle
     var start: Double
     var duration: Double
+    /// The subject of the shot is drawn in front of this text.
+    var behindSubject: Bool = false
 }
 
 struct ReelPlan {
@@ -243,6 +292,8 @@ struct ReelPlan {
     var beat: Double
     var look: Look
     var beatBumps: Bool
+    /// Title placement: the Cinematic title sits high, in the sky.
+    var titleLook: TitleLook = .rise
 }
 
 // MARK: - Seeded randomness so "Remix" gives a different but repeatable cut
