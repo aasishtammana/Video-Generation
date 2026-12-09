@@ -56,26 +56,37 @@ enum ReelPlanner {
 
     // MARK: - Style structures
 
-    /// One or two long moments: a long hook under a giant title, then a few slow shots.
+    /// A long hook under a giant title, then unhurried shots (alternating 3 and 2 beats)
+    /// and a longer closing shot.
     private static func planCinematic(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double) -> [Entry] {
-        let hookBeats = (min(8, max(4.5, length * 0.5)) / beat).rounded()
-        let shotBeats = (3.0 / beat).rounded()
-        let remaining = max(0, length / beat - hookBeats)
-        let wanted = Int((remaining / shotBeats).rounded())
-        var picks = choose(from: pool, count: wanted) { $0.score + ($0.kind == .video ? 0.3 : 0) }
+        let totalBeats = length / beat
+        let hookBeats = (min(6, max(3.75, length * 0.42)) / beat).rounded()
+        let remaining = max(0, totalBeats - hookBeats)
+        let minOutro = 3.0
+        var middle: [Double] = []
+        var used = 0.0
+        let pattern: [Double] = [3, 2]
+        while remaining - minOutro - used >= pattern[middle.count % 2] {
+            used += pattern[middle.count % 2]
+            middle.append(pattern[middle.count % 2])
+        }
+        var picks = choose(from: pool, count: remaining >= minOutro ? middle.count + 1 : 0) {
+            $0.score + ($0.kind == .video ? 0.3 : 0)
+        }
         picks.sort { $0.date < $1.date }
 
         var entries = [Entry(item: hook, beats: hookBeats, role: .hook)]
         if picks.isEmpty {
             // Just the one shot: let it breathe for the whole reel.
-            entries[0].beats = max(hookBeats, (length / beat).rounded())
-            entries[0].role = .hook
+            entries[0].beats = max(hookBeats, totalBeats.rounded())
             return entries
         }
-        let each = remaining / Double(picks.count)
+        let closing = picks.removeLast()
         for (i, item) in picks.enumerated() {
-            entries.append(Entry(item: item, beats: max(2, each.rounded()), role: i == picks.count - 1 ? .outro : .main))
+            entries.append(Entry(item: item, beats: middle[min(i, middle.count - 1)], role: .main))
         }
+        let soFar = entries.reduce(0) { $0 + $1.beats }
+        entries.append(Entry(item: closing, beats: max(minOutro, totalBeats - soFar), role: .outro))
         return entries
     }
 

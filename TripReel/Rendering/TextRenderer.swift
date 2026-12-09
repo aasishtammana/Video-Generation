@@ -19,6 +19,8 @@ final class TextRenderer {
         var fontName: String
         var size: CGFloat
         var kern: CGFloat
+        var ascender: CGFloat
+        var capHeight: CGFloat
     }
 
     static let pad: CGFloat = 30
@@ -46,20 +48,21 @@ final class TextRenderer {
     private static func spec(for look: TitleLook) -> TitleSpec {
         switch look {
         case .reveal:
-            return TitleSpec(fontName: "Anton-Regular", maxSize: 250, minSize: 80, kernRatio: 0.02,
-                             maxWidth: FX.width - 110, centerY: 0.66, shadow: true)
+            // Big enough to fill the frame: the trend look for a title behind the subject.
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 600, minSize: 80, kernRatio: 0.02,
+                             maxWidth: FX.width - 120, centerY: 0.66, shadow: true)
         case .punch:
-            return TitleSpec(fontName: "Anton-Regular", maxSize: 210, minSize: 70, kernRatio: 0.01,
-                             maxWidth: FX.width - 120, centerY: 0.52, shadow: true)
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 380, minSize: 70, kernRatio: 0.01,
+                             maxWidth: FX.width - 140, centerY: 0.52, shadow: true)
         case .type:
-            return TitleSpec(fontName: "BebasNeue-Regular", maxSize: 220, minSize: 80, kernRatio: 0.04,
-                             maxWidth: FX.width - 140, centerY: 0.54, shadow: true)
+            return TitleSpec(fontName: "BebasNeue-Regular", maxSize: 330, minSize: 80, kernRatio: 0.04,
+                             maxWidth: FX.width - 160, centerY: 0.54, shadow: true)
         case .rise:
-            return TitleSpec(fontName: "AvenirNext-Heavy", maxSize: 150, minSize: 64, kernRatio: 0.06,
-                             maxWidth: FX.width - 120, centerY: 0.53, shadow: true)
+            return TitleSpec(fontName: "AvenirNext-Heavy", maxSize: 190, minSize: 64, kernRatio: 0.06,
+                             maxWidth: FX.width - 140, centerY: 0.53, shadow: true)
         case .elegant:
-            return TitleSpec(fontName: "Didot-Italic", maxSize: 130, minSize: 56, kernRatio: 0.02,
-                             maxWidth: FX.width - 160, centerY: 0.44, shadow: true)
+            return TitleSpec(fontName: "Didot-Italic", maxSize: 190, minSize: 56, kernRatio: 0.02,
+                             maxWidth: FX.width - 180, centerY: 0.44, shadow: true)
         }
     }
 
@@ -126,7 +129,8 @@ final class TextRenderer {
         let total = NSAttributedString(string: text, attributes: attrs).size().width
         let layout = TitleLayout(letters: letters, offsets: offsets, word: word, totalWidth: total,
                                  height: height > 0 ? height : (word?.extent.height ?? 0),
-                                 fontName: spec.fontName, size: size, kern: kern)
+                                 fontName: spec.fontName, size: size, kern: kern,
+                                 ascender: font.ascender, capHeight: font.capHeight)
         layouts[key] = layout
         return layout
     }
@@ -187,8 +191,10 @@ final class TextRenderer {
         let centerY = FX.height * spec.centerY
         let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
         let originY = centerY - layout.height / 2
-        titleRect = CGRect(x: originX + Self.pad, y: originY + Self.pad * 0.6,
-                           width: layout.totalWidth, height: layout.height - Self.pad * 1.6)
+        // The box the capital letters fill (Core Image coordinates: y grows upwards).
+        let baseline = originY + layout.height - Self.pad - layout.ascender
+        let caps = CGRect(x: originX + Self.pad, y: baseline, width: layout.totalWidth, height: layout.capHeight)
+        titleRect = caps
 
         switch look {
         case .reveal:
@@ -242,8 +248,8 @@ final class TextRenderer {
             if lineQ > 0 {
                 let width = layout.totalWidth * CGFloat(lineQ)
                 let line = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
-                    .cropped(to: CGRect(x: (FX.width - layout.totalWidth) / 2, y: originY + Self.pad - 6,
-                                        width: width, height: 7))
+                    .cropped(to: CGRect(x: caps.minX, y: caps.minY - max(14, caps.height * 0.1),
+                                        width: width, height: max(6, caps.height * 0.035)))
                 let faded = FX.opacity(line, 1 - exit)
                 out = out.map { faded.composited(over: $0) } ?? faded
             }
@@ -252,7 +258,8 @@ final class TextRenderer {
                 let x = originX + Self.pad + (shown < layout.offsets.count ? layout.offsets[shown] : layout.totalWidth)
                 if Int(local / 0.25) % 2 == 0 {
                     let cursor = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
-                        .cropped(to: CGRect(x: x + 4, y: originY + Self.pad * 0.8, width: 8, height: layout.height - Self.pad * 1.8))
+                        .cropped(to: CGRect(x: x + 6, y: caps.minY - caps.height * 0.08,
+                                            width: max(8, caps.height * 0.05), height: caps.height * 1.16))
                     out = out.map { cursor.composited(over: $0) } ?? cursor
                 }
             }
@@ -297,7 +304,7 @@ final class TextRenderer {
         let q = FX.easeOut(local / 0.5)
         let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.3, keepsToEnd: keepsToEnd))
         let x = (FX.width - image.extent.width) / 2
-        let below = (titleRect?.minY ?? FX.height * 0.5) - image.extent.height - 6
+        let below = (titleRect?.minY ?? FX.height * 0.5) - image.extent.height + Self.pad - 34
         let y = below + CGFloat(1 - q) * -24 + CGFloat(exit) * 40
         return FX.opacity(FX.translated(image, x: x, y: y), q * (1 - exit))
     }
@@ -305,7 +312,11 @@ final class TextRenderer {
     /// Small vertical text standing at the right end of a Cinematic title.
     private func drawTag(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
         guard let title = titleRect else { return nil }
-        let size = max(30, min(56, title.height * 0.24))
+        // As long as the title's letters are tall, read bottom-to-top.
+        let reference = NSAttributedString(string: overlay.text,
+                                           attributes: Self.attributes(font: Self.font("BebasNeue-Regular", 100), kern: 2))
+            .size().width
+        let size = (max(34, min(120, 100 * title.height / max(reference, 1))) / 2).rounded() * 2
         let font = Self.font("BebasNeue-Regular", size)
         guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: 2),
                                 key: "T|\(size)|\(overlay.text)") else { return nil }
@@ -315,8 +326,8 @@ final class TextRenderer {
                                                                     y: -rotated.extent.minY))
         let q = FX.easeOut(local / 0.5)
         let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
-        let x = title.maxX - Self.pad + 6
-        let y = title.maxY - normalised.extent.height + Self.pad + CGFloat(1 - q) * 30
+        let x = title.maxX - Self.pad + 4
+        let y = title.minY - Self.pad + CGFloat(1 - q) * -30
         return FX.opacity(FX.translated(normalised, x: x, y: y), q * (1 - exit))
     }
 

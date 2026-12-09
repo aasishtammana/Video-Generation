@@ -198,8 +198,9 @@ enum FX {
                 "inputContrast": 1.04, "inputSaturation": 1.03, "inputBrightness": 0.0,
             ])
         case .warm:
-            out = colorMatrix(out, r: 1.06, g: 1.01, b: 0.9, lift: 0.01)
-            out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.35])
+            // Gentle: cutting blue much further turns skies teal.
+            out = colorMatrix(out, r: 1.05, g: 1.01, b: 0.965, lift: 0.008)
+            out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.3])
             out = out.applyingFilter("CIColorControls", parameters: [
                 "inputContrast": 1.07, "inputSaturation": 1.05, "inputBrightness": 0.0,
             ])
