@@ -1,0 +1,32 @@
+name: Publish test media
+
+# Puts the fake trip's full-size photos and clips on the `test-media` branch so the
+# editing lab can use them. Runs on Linux; no Mac needed.
+
+on:
+  push:
+    branches: [lab]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Make media
+        run: |
+          sudo apt-get install -y -qq ffmpeg > /dev/null
+          python3 -m pip install --quiet pillow
+          python3 ci/make_test_media.py "$RUNNER_TEMP/media"
+          ls -la "$RUNNER_TEMP/media"
+      - name: Publish
+        run: |
+          cd "$RUNNER_TEMP/media"
+          git init -q
+          git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "Test media"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:test-media
