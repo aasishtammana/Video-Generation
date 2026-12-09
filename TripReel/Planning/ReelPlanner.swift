@@ -61,7 +61,7 @@ enum ReelPlanner {
     /// and a longer closing shot.
     private static func planCinematic(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double) -> [Entry] {
         let totalBeats = length / beat
-        let hookBeats = (min(6, max(3.75, length * 0.42)) / beat).rounded()
+        let hookBeats = (min(5.25, max(3.75, length * 0.38)) / beat).rounded()
         let remaining = max(0, totalBeats - hookBeats)
         let minOutro = 3.0
         var middle: [Double] = []
