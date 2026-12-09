@@ -11,11 +11,20 @@ enum AutoTest {
         ProcessInfo.processInfo.arguments.contains("-autotest")
     }
 
+    /// Set while an autotest is running; `trace` writes into it.
+    nonisolated(unsafe) static var recorder: Recorder?
+
+    /// Detailed step logging, only active during an autotest.
+    static func trace(_ line: @autoclosure () -> String) {
+        recorder?.note(line())
+    }
+
     @MainActor
     static func run() async {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         var report: [String: Any] = [:]
         let recorder = Recorder(url: documents.appendingPathComponent("progress.txt"))
+        AutoTest.recorder = recorder
         func note(_ line: String) { recorder.note(line) }
         note("started")
 

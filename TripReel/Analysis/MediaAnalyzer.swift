@@ -39,6 +39,9 @@ final class MediaAnalyzer: @unchecked Sendable {
 
     func analyzeOne(_ asset: PHAsset) async -> MediaItem {
         var item = MediaItem(asset: asset)
+        let tag = String(asset.localIdentifier.prefix(8))
+        AutoTest.trace("analyse \(tag) \(asset.mediaType == .video ? "video" : "photo")")
+        defer { AutoTest.trace("analysed \(tag)") }
         if asset.mediaSubtypes.contains(.photoScreenshot) {
             item.isUtility = true
             item.rejectReason = "Screenshot"
@@ -59,8 +62,10 @@ final class MediaAnalyzer: @unchecked Sendable {
             item.analysisFailed = true
             return
         }
+        AutoTest.trace("  image \(image.width)x\(image.height)")
         let metrics = ImageMetrics.measure(image)
         apply(metrics, to: &item)
+        AutoTest.trace("  metrics done")
         runVision(on: image, item: &item)
     }
 
@@ -73,6 +78,7 @@ final class MediaAnalyzer: @unchecked Sendable {
     }
 
     private func analyzeVideo(_ item: inout MediaItem) async {
+        AutoTest.trace("  requesting video")
         guard let avAsset = await PhotoLoader.avAsset(for: item.asset) else {
             item.analysisFailed = true
             return
@@ -95,6 +101,7 @@ final class MediaAnalyzer: @unchecked Sendable {
         for k in 0..<count {
             let t = first + (last - first) * Double(k) / Double(max(1, count - 1))
             do {
+                AutoTest.trace("  frame \(k) at \(String(format: "%.1f", t))")
                 let result = try await generator.image(at: CMTime(seconds: t, preferredTimescale: 600))
                 samples.append(FrameSample(time: t, metrics: ImageMetrics.measure(result.image), image: result.image))
             } catch {
@@ -158,10 +165,14 @@ final class MediaAnalyzer: @unchecked Sendable {
             requests.append(request)
         }
 
-        do {
-            try handler.perform(requests)
-        } catch {
-            // Keep whatever individual requests produced.
+        // One request at a time, so one that fails (or isn't supported here) doesn't sink the rest.
+        for request in requests {
+            AutoTest.trace("  vision \(type(of: request))")
+            do {
+                try handler.perform([request])
+            } catch {
+                AutoTest.trace("  vision \(type(of: request)) failed: \(error.localizedDescription)")
+            }
         }
 
         item.featurePrint = featureRequest.results?.first

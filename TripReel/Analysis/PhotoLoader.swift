@@ -20,8 +20,9 @@ final class OnceFlag: @unchecked Sendable {
 enum PhotoLoader {
     static let manager = PHImageManager.default()
 
-    /// An upright CGImage that fits inside `side` x `side`.
-    static func image(for asset: PHAsset, side: CGFloat, fast: Bool) async -> CGImage? {
+    /// An upright CGImage that fits inside `side` x `side`. Gives up after `timeout` seconds
+    /// (an iCloud download that never finishes shouldn't stall the whole app).
+    static func image(for asset: PHAsset, side: CGFloat, fast: Bool, timeout: Double = 30) async -> CGImage? {
         await withCheckedContinuation { (continuation: CheckedContinuation<CGImage?, Never>) in
             let once = OnceFlag()
             let options = PHImageRequestOptions()
@@ -29,7 +30,7 @@ enum PhotoLoader {
             options.resizeMode = fast ? .fast : .exact
             options.isNetworkAccessAllowed = true
             options.isSynchronous = false
-            manager.requestImage(
+            let requestID = manager.requestImage(
                 for: asset,
                 targetSize: CGSize(width: side, height: side),
                 contentMode: .aspectFit,
@@ -37,21 +38,34 @@ enum PhotoLoader {
             ) { image, info in
                 if let degraded = info?[PHImageResultIsDegradedKey] as? Bool, degraded { return }
                 guard once.claim() else { return }
-                continuation.resume(returning: image.flatMap { upright($0) })
+                let upright = image.flatMap { upright($0) }
+                continuation.resume(returning: upright)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                guard once.claim() else { return }
+                manager.cancelImageRequest(requestID)
+                AutoTest.trace("image request timed out")
+                continuation.resume(returning: nil)
             }
         }
     }
 
-    static func avAsset(for asset: PHAsset) async -> AVAsset? {
+    static func avAsset(for asset: PHAsset, timeout: Double = 45) async -> AVAsset? {
         await withCheckedContinuation { (continuation: CheckedContinuation<AVAsset?, Never>) in
             let once = OnceFlag()
             let options = PHVideoRequestOptions()
             options.version = .current
             options.deliveryMode = .highQualityFormat
             options.isNetworkAccessAllowed = true
-            manager.requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
+            let requestID = manager.requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
                 guard once.claim() else { return }
                 continuation.resume(returning: avAsset)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                guard once.claim() else { return }
+                manager.cancelImageRequest(requestID)
+                AutoTest.trace("video request timed out")
+                continuation.resume(returning: nil)
             }
         }
     }
