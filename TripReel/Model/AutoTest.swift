@@ -122,7 +122,11 @@ enum AutoTest {
             do {
                 note("\(style.rawValue): rendering \(plan.segments.count) shots, \(String(format: "%.1f", plan.duration)) s")
                 var lastLogged = -1
-                try await ReelRenderer(plan: plan).render(to: url) { value, _ in
+                let renderer = ReelRenderer(plan: plan)
+                defer {
+                    entry["timings"] = renderer.timings.mapValues { ($0 * 10).rounded() / 10 }
+                }
+                try await renderer.render(to: url) { value, _ in
                     let percent = Int(value * 10)
                     if percent != lastLogged {
                         lastLogged = percent
@@ -139,6 +143,7 @@ enum AutoTest {
             }
             styles.append(entry)
             flush()
+            try? Data().write(to: documents.appendingPathComponent("\(style.rawValue).finished"))
         }
         flush()
         heartbeat.stop()

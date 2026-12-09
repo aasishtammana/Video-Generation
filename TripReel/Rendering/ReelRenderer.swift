@@ -27,6 +27,8 @@ final class ReelRenderer {
     private var videos: [Int: VideoClip] = [:]
     private var prepared: Set<Int> = []
     private var maskCache: (frame: Int, mask: CIImage?)? = nil
+    /// Seconds spent in each stage of the last render (for the CI report).
+    private(set) var timings: [String: Double] = [:]
 
     init(plan: ReelPlan) {
         self.plan = plan
@@ -76,7 +78,14 @@ final class ReelRenderer {
         for frameIndex in 0..<totalFrames {
             try Task.checkCancellation()
             let t = Double(frameIndex) / Double(fps)
+            var clock = CFAbsoluteTimeGetCurrent()
+            func lap(_ name: String) {
+                let now = CFAbsoluteTimeGetCurrent()
+                timings[name, default: 0] += now - clock
+                clock = now
+            }
             try await prepareSources(around: t)
+            lap("load")
 
             while !input.isReadyForMoreMediaData {
                 if writer.status == .failed {
@@ -87,13 +96,16 @@ final class ReelRenderer {
             guard let pool = adaptor.pixelBufferPool else {
                 throw RenderError.writerFailed(writer.error?.localizedDescription ?? "no buffer pool")
             }
+            lap("writerWait")
             var maybeBuffer: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &maybeBuffer)
             guard let buffer = maybeBuffer else { throw RenderError.writerFailed("out of memory") }
 
             autoreleasepool {
                 let image = composeFrame(at: t, frameIndex: frameIndex)
+                lap("compose")
                 context.render(image, to: buffer, bounds: FX.canvas, colorSpace: colorSpace)
+                lap("render")
             }
             if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frameIndex), timescale: fps)) {
                 throw RenderError.writerFailed(writer.error?.localizedDescription ?? "append failed")

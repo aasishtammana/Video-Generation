@@ -66,7 +66,9 @@ jobs:
           publish_progress() {
             rm -rf /tmp/prog && mkdir -p /tmp/prog
             [ -n "$DATA" ] && cp "$DATA/Documents/progress.txt" "$DATA/Documents/heartbeat.txt" /tmp/prog/ 2>/dev/null || true
+            [ -n "$DATA" ] && cp "$DATA/Documents/autotest.json" /tmp/prog/ 2>/dev/null || true
             cp out/sample.txt /tmp/prog/ 2>/dev/null || true
+            cp -R out/early/. /tmp/prog/ 2>/dev/null || true
             tail -n 60 "$GITHUB_WORKSPACE/out/test.log" > /tmp/prog/test-tail.txt 2>/dev/null || true
             date -u > /tmp/prog/updated.txt
             (cd /tmp/prog && git init -q && git add -A && \
@@ -96,14 +98,29 @@ jobs:
               publish_progress
               break
             fi
-            if [ $((i % 12)) -eq 0 ]; then echo "--- $((i * 5)) s"; publish_progress; fi
+            # Each finished style gets its previews straight away, so they can be reviewed
+            # while the rest render.
+            NEW=0
+            for marker in "$DATA"/Documents/*.finished; do
+              [ -f "$marker" ] || continue
+              style=$(basename "$marker" .finished)
+              [ -f "out/early/${style}_sheet.jpg" ] && continue
+              bash ci/previews.sh "$DATA/Documents/$style.mp4" out/early && NEW=1
+            done
+            if [ $NEW -eq 1 ] || [ $((i % 12)) -eq 0 ]; then echo "--- $((i * 5)) s"; publish_progress; fi
             sleep 5
           done
-          if [ -f out/sample.txt ]; then kill $TEST_PID 2>/dev/null || true; fi
-          wait $TEST_PID || echo "xcodebuild test exit code $?"
+          # Save the results first: xcodebuild can hang on after the app quits.
           if [ -z "$DATA" ]; then DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data 2>/dev/null || true); fi
-          publish_progress
           [ -n "$DATA" ] && cp -R "$DATA/Documents/." out/ || true
+          publish_progress
+          for j in $(seq 1 12); do kill -0 $TEST_PID 2>/dev/null || break; sleep 5; done
+          if kill -0 $TEST_PID 2>/dev/null; then
+            echo "xcodebuild test still running a minute after the app finished; stopping it"
+            pkill -P $TEST_PID 2>/dev/null || true
+            kill $TEST_PID 2>/dev/null || true
+          fi
+          wait $TEST_PID || echo "xcodebuild test exit code $?"
           grep -E "error:|AUTOTEST|Test Case|passed|failed" out/test.log | tail -n 40 || true
           ls -la out
           tail -n 5 out/progress.txt 2>/dev/null | while IFS= read -r line; do echo "::notice title=autotest::$line"; done
@@ -116,15 +133,14 @@ jobs:
           for f in *.mp4; do
             [ -f "$f" ] || continue
             name="${f%.mp4}"
-            dur=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
-            rate=$(python3 -c "print(max(0.5, round(40 / max(float('$dur'), 1), 3)))")
-            ffmpeg -v error -y -i "$f" -vf "fps=$rate,scale=180:-1,tile=10x4:padding=4" -frames:v 1 "${name}_sheet.jpg"
-            for t in 0.5 1.5 2.5 3.5 5 7; do
-              ffmpeg -v error -y -ss "$t" -i "$f" -frames:v 1 -vf scale=540:-1 "${name}_t${t}.jpg" || true
-            done
-            ffmpeg -v error -y -i "$f" -vf scale=360:-2 -c:v libx264 -crf 26 -preset veryfast "${name}_small.mp4"
+            if [ -f "early/${name}_sheet.jpg" ]; then
+              cp early/"${name}"_* .
+            else
+              bash ../ci/previews.sh "$f" .
+            fi
             rm "$f"
           done
+          rm -rf early
           ls -la
 
       - name: Publish to ci-output branch
