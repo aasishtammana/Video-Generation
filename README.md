@@ -10,21 +10,51 @@ Built without a Mac: GitHub Actions compiles an unsigned `.ipa`, and Sideloadly
 
 ## Styles
 
-Each style follows a kind of travel reel that does well on Instagram right now:
+Twenty styles, each modelled on a kind of travel reel that does well on Instagram right now.
+Pick one after choosing the dates or an album; every style can then be changed in the editor.
 
-| Style | Structure | Title |
-| --- | --- | --- |
-| **Cinematic** | One or two long, slow shots with slow-fast-slow speed ramps, light-leak dissolves | Huge condensed place name dissolving in, placed *behind* you, with a small vertical tag (altitude or date) |
-| **Flash** | 2.5 s hook, then a flicker of 10-30 shots at 3 frames each, then 1 s shots, then a closing shot | Big word slamming in, pulsing on the beat |
-| **Beat Sync** | ~4 s hook, then a cut on every beat (128 BPM) with the odd zoom punch / flip / glitch | Typewriter letters with an underline |
-| **Story** | Day-by-day order, photos ~1.5 s, videos ~2 s, bursts of quick cuts, "DAY 2 · PLACE" labels | Letters rising one by one |
-| **Dreamy** | 2.5-3.5 s shots, dissolves and light leaks, slow drifts | Airy serif fading in with widening spacing |
+| Style | What it does |
+| --- | --- |
+| **Cinematic** | Long shots, speed ramps; the place name rises from behind the skyline |
+| **Epic** | Letterbox bars, teal & orange, slow and huge, thin wide title |
+| **Sky Portal** | The next place opens up in the sky while the land drops away |
+| **Text Portal** | The opening shot plays inside giant letters, then the camera flies through them |
+| **POV** | A white "POV: ..." caption over the hook, then the beat drops |
+| **Flash** | Hook, then a flicker of every shot at 3 frames each |
+| **Beat Sync** | A cut on every beat, typewriter title |
+| **Hype** | Speed ramps, zoom blur and glitch hits |
+| **Infinite Zoom** | Every cut zooms into the next shot |
+| **Mono → Colour** | Black and white until the drop |
+| **Photo Dump** | Tilted prints drop onto a pile, with handwritten dates |
+| **Camcorder** | REC, date and time stamp, tape noise |
+| **Film Roll** | Sprocket holes, grain and flicker |
+| **Good Vibes** | One caption stays behind you across every cut |
+| **Split Screen** | Three panels slide in on every cut |
+| **Top 5** | Your best places, counting down |
+| **Road Trip** | Day by day, with place labels |
+| **Journal** | A cream page with the photo and handwritten dates |
+| **Golden Hour** | Warm grade, light leaks everywhere |
+| **Dreamy** | Slow, soft dissolves and drifts |
 
-Looks (Natural, Golden, Film, B&W) and length (10-60 s) can be mixed with any style.
+Looks (Natural, Vivid, Golden, Teal & Orange, Film, Vintage, Moody, B&W) and length (10-60 s)
+can be mixed with any style.
+
+## Editing a reel
+
+After a reel is made, **Edit** opens the editor, with a live preview frame:
+
+- **Style**: switch style or length (the reel is re-cut from your kept shots).
+- **Text**: title, subtitle, POV caption; ten title fonts and six colours.
+- **Shots**: reorder (drag, or Earlier / Later), swap in any shot, remove, make a shot longer or
+  shorter on the beat, and choose which part of a video clip plays.
+- **Look**: the colour grade.
+
+**Render** makes the new video. Every reel is kept under **Your reels** on the first screen, so it
+can be opened and changed again any time.
 
 ## How it works
 
-1. **Find**: pick the trip's first and last day; every photo and video from those days is loaded.
+1. **Find**: pick the trip's first and last day, or an album; every photo and video in it is loaded.
 2. **Judge** (`Analysis/`): each shot gets sharpness, exposure, colour, faces, subject position
    and (iOS 18+) Apple's aesthetics score. Blurry, dark, blown-out, screenshot/document and
    near-duplicate shots are left out; for videos the best moment is found.
@@ -33,7 +63,8 @@ Looks (Natural, Golden, Film, B&W) and length (10-60 s) can be mixed with any st
 4. **Render** (`Rendering/`): Core Image composes every 1080x1920 frame (camera moves, transitions,
    colour look, film grain, vignette, text, subject cut-out for text-behind-you) and AVAssetWriter
    writes a 30 fps H.264 file.
-5. **Preview**, then Save to Photos or Share straight to Instagram. Remix reshuffles the edit.
+5. **Preview**, then Save to Photos or Share straight to Instagram. Remix reshuffles the edit;
+   Edit changes anything in it.
 
 ## Testing without a Mac
 
