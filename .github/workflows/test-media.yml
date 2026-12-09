@@ -4,8 +4,6 @@ name: Publish test media
 # editing lab can use them. Runs on Linux; no Mac needed.
 
 on:
-  push:
-    branches: [lab]
   workflow_dispatch:
 
 permissions:

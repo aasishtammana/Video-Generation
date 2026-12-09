@@ -1,0 +1,34 @@
+name: Swift sky mask check
+
+# Compiles the app's SkyMask.swift on Linux and runs it on the lab's test frames, so the port
+# can be compared with the Python editing lab without a Mac. Results go to `lab-results`.
+
+on:
+  push:
+    branches: [lab]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sky:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: swift --version
+      - name: Build and run
+        run: |
+          cd lab/skytest
+          swiftc -O SkyMask.swift main.swift -o skytest
+          mkdir -p out
+          for f in in/*.ppm; do n=$(basename "$f" .ppm); ./skytest "$f" "out/${n}_swift.pgm" | tee -a out/log.txt; done
+      - name: Publish
+        if: always()
+        run: |
+          cd lab/skytest/out
+          git init -q
+          git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "Swift sky masks"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:lab-results
