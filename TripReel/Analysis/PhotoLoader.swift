@@ -1,6 +1,7 @@
 import AVFoundation
 import Photos
 import UIKit
+import Vision
 
 /// Guards a continuation so a callback that fires twice cannot resume it twice.
 final class OnceFlag: @unchecked Sendable {
@@ -81,5 +82,33 @@ enum PhotoLoader {
             image.draw(in: CGRect(origin: .zero, size: image.size))
         }
         return redrawn.cgImage
+    }
+}
+
+/// Runs one Vision request with a watchdog: if it hasn't finished after `timeout` seconds
+/// it is cancelled, so a stuck model can't freeze the app. Returns false if it failed.
+enum VisionRunner {
+    @discardableResult
+    static func perform(_ request: VNRequest, on handler: VNImageRequestHandler, timeout: Double = 12) -> Bool {
+        #if targetEnvironment(simulator)
+        // The simulator has no Neural Engine; GPU/ANE paths can hang there.
+        request.usesCPUOnly = true
+        #endif
+        let finished = OnceFlag()
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+            if finished.claim() {
+                request.cancel()
+                AutoTest.trace("  vision \(type(of: request)) cancelled after \(timeout) s")
+            }
+        }
+        do {
+            try handler.perform([request])
+            _ = finished.claim()
+            return true
+        } catch {
+            _ = finished.claim()
+            AutoTest.trace("  vision \(type(of: request)) failed: \(error.localizedDescription)")
+            return false
+        }
     }
 }

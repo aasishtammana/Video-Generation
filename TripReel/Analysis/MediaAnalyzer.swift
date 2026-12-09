@@ -168,11 +168,7 @@ final class MediaAnalyzer: @unchecked Sendable {
         // One request at a time, so one that fails (or isn't supported here) doesn't sink the rest.
         for request in requests {
             AutoTest.trace("  vision \(type(of: request))")
-            do {
-                try handler.perform([request])
-            } catch {
-                AutoTest.trace("  vision \(type(of: request)) failed: \(error.localizedDescription)")
-            }
+            VisionRunner.perform(request, on: handler)
         }
 
         item.featurePrint = featureRequest.results?.first

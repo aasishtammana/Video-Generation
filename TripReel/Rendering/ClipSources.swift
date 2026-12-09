@@ -29,7 +29,7 @@ final class PhotoClip {
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
         do {
-            try handler.perform([request])
+            guard VisionRunner.perform(request, on: handler, timeout: 8) else { return nil }
             guard let observation = request.results?.first, !observation.allInstances.isEmpty else { return nil }
             let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
             let raw = CIImage(cvPixelBuffer: buffer)

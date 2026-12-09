@@ -400,8 +400,8 @@ final class ReelRenderer {
         let request = VNGenerateForegroundInstanceMaskRequest()
         let handler = VNImageRequestHandler(ciImage: small, options: [:])
         do {
-            try handler.perform([request])
-            if let observation = request.results?.first, !observation.allInstances.isEmpty {
+            if VisionRunner.perform(request, on: handler, timeout: 5),
+               let observation = request.results?.first, !observation.allInstances.isEmpty {
                 let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances,
                                                                          from: handler)
                 let coverage = Self.averageValue(of: buffer)
