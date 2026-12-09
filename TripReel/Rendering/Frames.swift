@@ -246,6 +246,8 @@ final class Frames {
         if let previous, segmentIndex > 0 {
             out = split(previous, local: 10, segmentIndex: segmentIndex - 1)
         }
+        // The opening shot starts with its panels in place: a reel's first frame is its hook.
+        let local = segmentIndex == 0 ? max(local, 1) : local
         for (k, panel) in FrameGeometry.splitPanels.enumerated() {
             let q = FX.easeOutExpo((local - Double(k) * 0.12) / 0.45)
             guard q > 0 else { continue }

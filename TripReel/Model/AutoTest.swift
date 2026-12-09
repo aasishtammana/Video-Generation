@@ -241,16 +241,31 @@ extension AutoTest {
     /// The Cinematic title behind the skyline, on the photos with the most sky: one frame each.
     @MainActor
     static func checkSkyline(_ kept: [MediaItem], places: [Date: String], documents: URL) async {
-        let context = CIContext()
+        // Scored on the CPU and off the main thread: a GPU read-back per photo on the
+        // main thread stalled the simulator for minutes.
         var scored: [(item: MediaItem, sky: Double)] = []
-        for item in kept where item.kind == .photo {
+        for (n, item) in kept.filter({ $0.kind == .photo }).prefix(16).enumerated() {
             guard let cg = await PhotoLoader.image(for: item.asset, side: 640, fast: true) else { continue }
-            let image = CIImage(cgImage: cg)
-            let e = image.extent
-            let w = min(e.width, e.height * 9 / 16), h = w * 16 / 9
-            let crop = CGRect(x: e.midX - w / 2, y: e.midY - h / 2, width: w, height: h)
-            guard let sky = SkyMask.analyse(image, canvas: crop, context: context) else { continue }
-            scored.append((item, sky.fraction))
+            let fraction = await Task.detached(priority: .userInitiated) { () -> Double? in
+                let w = min(Double(cg.width), Double(cg.height) * 9 / 16), h = w * 16 / 9
+                let crop = CGRect(x: (Double(cg.width) - w) / 2, y: (Double(cg.height) - h) / 2, width: w, height: h)
+                guard let cropped = cg.cropping(to: crop.integral) else { return nil }
+                let sw = SkyMask.analysisWidth, sh = Int((Double(sw) * h / w).rounded())
+                var pixels = [UInt8](repeating: 0, count: sw * sh * 4)
+                let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+                    guard let ctx = CGContext(data: raw.baseAddress, width: sw, height: sh, bitsPerComponent: 8,
+                                              bytesPerRow: sw * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                    ctx.interpolationQuality = .medium
+                    ctx.draw(cropped, in: CGRect(x: 0, y: 0, width: sw, height: sh))
+                    return true
+                }
+                guard drawn else { return nil }
+                return SkyMask.compute(rgba: pixels, width: sw, height: sh).fraction
+            }.value
+            guard let fraction else { continue }
+            trace("skyline check: photo \(n) sky \(String(format: "%.2f", fraction))")
+            scored.append((item, fraction))
         }
         let picks = scored.filter { $0.sky > 0.18 && $0.sky < 0.7 }.sorted { $0.sky > $1.sky }.prefix(4)
         trace("skyline check: \(scored.count) photos looked at, \(picks.count) with a good sky")
