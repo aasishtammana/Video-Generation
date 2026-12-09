@@ -357,7 +357,7 @@ final class TextRenderer {
         let q = FX.easeOutExpo(local / 1.0)
         let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
         let finalBase = title.maxY + title.height * 0.12
-        let base = finalBase - title.height * CGFloat(1 - q)
+        let base = finalBase - title.height * 0.5 * CGFloat(1 - q)
         let x = title.maxX - textWidth - Self.pad + size * 0.05
         let y = base - (image.extent.height - Self.pad - font.ascender)
         return FX.opacity(FX.translated(image, x: x, y: y), FX.clamp(q * 2.5) * (1 - exit))
