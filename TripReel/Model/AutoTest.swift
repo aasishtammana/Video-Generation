@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import Foundation
 import Photos
 import UIKit
@@ -167,6 +168,7 @@ enum AutoTest {
         flush()
         if let first = firstPlan {
             await checkEditing(first.plan, settings: first.settings, places: first.places, documents: documents)
+            await checkSkyline(kept, places: first.places, documents: documents)
             model.plan = first.plan
             model.settings = first.settings
             // Your reels: save the first one, read it back, and show it on the first screen.
@@ -234,6 +236,41 @@ extension AutoTest {
         settings.titleColor = nil
         ReelPlanner.refreshTexts(&plan, settings: settings, placeNames: places)
         save(await ReelRenderer(plan: plan).poster(at: 2.2, scale: 0.5), "3_futura")
+    }
+
+    /// The Cinematic title behind the skyline, on the photos with the most sky: one frame each.
+    @MainActor
+    static func checkSkyline(_ kept: [MediaItem], places: [Date: String], documents: URL) async {
+        let context = CIContext()
+        var scored: [(item: MediaItem, sky: Double)] = []
+        for item in kept where item.kind == .photo {
+            guard let cg = await PhotoLoader.image(for: item.asset, side: 640, fast: true) else { continue }
+            let image = CIImage(cgImage: cg)
+            let e = image.extent
+            let w = min(e.width, e.height * 9 / 16), h = w * 16 / 9
+            let crop = CGRect(x: e.midX - w / 2, y: e.midY - h / 2, width: w, height: h)
+            guard let sky = SkyMask.analyse(image, canvas: crop, context: context) else { continue }
+            scored.append((item, sky.fraction))
+        }
+        let picks = scored.filter { $0.sky > 0.18 && $0.sky < 0.7 }.sorted { $0.sky > $1.sky }.prefix(4)
+        trace("skyline check: \(scored.count) photos looked at, \(picks.count) with a good sky")
+        for (n, pick) in picks.enumerated() {
+            var settings = ReelSettings()
+            settings.style = .cinematic
+            settings.lengthSeconds = 10
+            settings.title = "Zion"
+            settings.subtitle = "8,726 FT"
+            settings.look = .warm
+            settings.openingID = pick.item.id
+            guard let plan = ReelPlanner.plan(items: kept, settings: settings, placeNames: places) else { continue }
+            let title = plan.texts.first { if case .title = $0.style { return true } else { return false } }
+            let t = (title?.start ?? 1) + 1.8
+            trace("skyline check \(n): sky \(String(format: "%.2f", pick.sky)), frame at \(String(format: "%.2f", t)) s")
+            if let frame = await ReelRenderer(plan: plan).poster(at: t, scale: 0.5) {
+                try? UIImage(cgImage: frame).jpegData(compressionQuality: 0.88)?
+                    .write(to: documents.appendingPathComponent("skyline_\(n).jpg"))
+            }
+        }
     }
 
     /// Puts the real app into each phase and saves a picture of every screen, so the
