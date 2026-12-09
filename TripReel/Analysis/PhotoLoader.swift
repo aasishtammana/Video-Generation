@@ -30,7 +30,7 @@ enum PhotoLoader {
             options.resizeMode = fast ? .fast : .exact
             options.isNetworkAccessAllowed = true
             options.isSynchronous = false
-            let requestID = manager.requestImage(
+            let requestID: PHImageRequestID = manager.requestImage(
                 for: asset,
                 targetSize: CGSize(width: side, height: side),
                 contentMode: .aspectFit,
@@ -38,8 +38,8 @@ enum PhotoLoader {
             ) { image, info in
                 if let degraded = info?[PHImageResultIsDegradedKey] as? Bool, degraded { return }
                 guard once.claim() else { return }
-                let upright = image.flatMap { upright($0) }
-                continuation.resume(returning: upright)
+                let result: CGImage? = image.flatMap { PhotoLoader.upright($0) }
+                continuation.resume(returning: result)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
                 guard once.claim() else { return }
@@ -57,7 +57,7 @@ enum PhotoLoader {
             options.version = .current
             options.deliveryMode = .highQualityFormat
             options.isNetworkAccessAllowed = true
-            let requestID = manager.requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
+            let requestID: PHImageRequestID = manager.requestAVAsset(forVideo: asset, options: options) { avAsset, _, _ in
                 guard once.claim() else { return }
                 continuation.resume(returning: avAsset)
             }
