@@ -18,7 +18,7 @@ enum RenderError: LocalizedError {
 
 /// Renders a ReelPlan frame by frame into a 1080x1920, 30 fps H.264 file.
 final class ReelRenderer {
-    let plan: ReelPlan
+    private(set) var plan: ReelPlan
     let fps: Int32 = 30
 
     private let context = CIContext(options: [.cacheIntermediates: false])
@@ -73,6 +73,10 @@ final class ReelRenderer {
             throw RenderError.writerFailed(writer.error?.localizedDescription ?? "start failed")
         }
         writer.startSession(atSourceTime: .zero)
+
+        let syncClock = CFAbsoluteTimeGetCurrent()
+        await syncTitleToArms()
+        timings["armsSync"] = CFAbsoluteTimeGetCurrent() - syncClock
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let totalFrames = max(1, Int((plan.duration * Double(fps)).rounded()))
@@ -418,6 +422,90 @@ final class ReelRenderer {
             placed = foreground.composited(over: background)
         }
         return FX.finish(placed)
+    }
+
+    /// The summit move: when the opening shot is a video of someone raising their arms, the
+    /// Cinematic title starts rising as the hands go up. Samples the part of the clip the reel
+    /// shows (6 per second), finds the moment the wrists climb from below the chest to about
+    /// shoulder height, and moves the title (and its tag) there. Leaves the plan alone when
+    /// there's no such moment.
+    private func syncTitleToArms() async {
+        guard let ti = plan.texts.firstIndex(where: {
+            if case .title(.reveal) = $0.style { return $0.behindSubject }
+            return false
+        }) else { return }
+        let segment = plan.segments[0]
+        guard segment.item.kind == .video, segment.duration >= 2.5,
+              let avAsset = await PhotoLoader.avAsset(for: segment.item.asset, timeout: 15) else { return }
+        let generator = AVAssetImageGenerator(asset: avAsset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 640, height: 640)
+        let tolerance = CMTime(value: 1, timescale: 20)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+
+        var heights: [(u: Double, h: Double)] = []
+        var u = 0.0
+        while u < segment.duration - 0.8 {
+            if Task.isCancelled { return }
+            let source = segment.sourceStart + segment.speed.sourceOffset(u: u, duration: segment.duration)
+            if let image = try? await generator.image(at: CMTime(seconds: max(0, source), preferredTimescale: 600)).image,
+               let h = Self.armHeight(in: image) {
+                heights.append((u, h))
+            } else if VisionRunner.isUnavailable {
+                return
+            }
+            u += 1.0 / 6
+        }
+        // Arms down (wrists below ~40% of the way from hips to shoulders), then up past 65%.
+        var sawDown = false
+        var raisedAt: Double? = nil
+        for sample in heights {
+            if sample.h < 0.4 { sawDown = true }
+            if sawDown && sample.h > 0.65 { raisedAt = sample.u; break }
+        }
+        guard let up = raisedAt else { return }
+        let oldStart = plan.texts[ti].start
+        let end = oldStart + plan.texts[ti].duration
+        // The title starts climbing a beat before the arms reach the top.
+        let start = min(max(0.3, up - 0.35), end - 1.6)
+        for i in plan.texts.indices {
+            let text = plan.texts[i]
+            let isTitle = i == ti
+            var isTag = false
+            if case .tag = text.style { isTag = true }
+            guard isTitle || (isTag && abs(text.start - oldStart - 0.35) < 0.01) else { continue }
+            let newStart = start + (isTitle ? 0 : 0.35)
+            plan.texts[i].duration = max(0.8, text.start + text.duration - newStart)
+            plan.texts[i].start = newStart
+        }
+    }
+
+    /// How high the wrists are, from the hips (0) to the shoulders (1) and above, for the most
+    /// confident person in the image; nil if no one's arms can be seen.
+    private static func armHeight(in image: CGImage) -> Double? {
+        let request = VNDetectHumanBodyPoseRequest()
+        let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
+        guard VisionRunner.perform(request, on: handler, timeout: 3),
+              let body = request.results?.max(by: { $0.confidence < $1.confidence }),
+              let points = try? body.recognizedPoints(.all) else { return nil }
+        func point(_ name: VNHumanBodyPoseObservation.JointName) -> CGPoint? {
+            guard let p = points[name], p.confidence > 0.3 else { return nil }
+            return p.location
+        }
+        var best: Double? = nil
+        typealias Joint = VNHumanBodyPoseObservation.JointName
+        let arms: [(Joint, Joint, Joint)] = [(.leftWrist, .leftShoulder, .leftHip), (.rightWrist, .rightShoulder, .rightHip)]
+        for (wristName, shoulderName, hipName) in arms {
+            guard let wrist = point(wristName), let shoulder = point(shoulderName) else { continue }
+            // Without a visible hip, assume a torso as long as the shoulders are wide.
+            let hipY = point(hipName)?.y ?? (shoulder.y - 0.25)
+            let torso = shoulder.y - hipY          // Vision's y grows upwards
+            guard torso > 0.02 else { continue }
+            let h = Double((wrist.y - hipY) / torso)
+            best = max(best ?? h, h)
+        }
+        return best
     }
 
     /// On the frame the Cinematic title starts, looks for a skyline behind where the title
