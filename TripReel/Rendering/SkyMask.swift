@@ -126,7 +126,91 @@ struct SkyMask {
         }
         // Only sky that reaches the top of the frame (snow patches inside a mountain don't).
         sky = connected(sky, w, h, fromTop: true)
+        // Blue water passes for sky: cut at a sea or lake horizon, so a title stands on it.
+        if let horizon = seaHorizon(rgba: rgba, sky: sky, w, h) {
+            for y in 0..<h {
+                let fy = Float(y)
+                for x in 0..<w where fy > horizon[x] { sky[y * w + x] = 0 }
+            }
+        }
         return SkyMask(width: w, height: h, sky: sky)
+    }
+
+    /// A sea or lake horizon: a straight, nearly level line across the sky region with darker
+    /// water under it (a cloud bank's edge has brighter cloud under it). A row per column, or nil.
+    static func seaHorizon(rgba: [UInt8], sky: [UInt8], _ w: Int, _ h: Int) -> [Float]? {
+        let strips = 12, sw = w / strips
+        let win = max(3, h / 120)
+        let first = max(Int(Double(h) * 0.15), win), last = min(Int(Double(h) * 0.92), h - win - 1)
+        guard sw > 0, first < last else { return nil }
+        var points: [(x: Float, y: Float)] = []
+        var frac = [Float](repeating: 0, count: h)
+        var prof = [Float](repeating: 0, count: h * 3)
+        for s in 0..<strips {
+            let x0 = s * sw, x1 = x0 + sw
+            for y in 0..<h {
+                var count = 0
+                var r: Float = 0, g: Float = 0, b: Float = 0
+                for x in x0..<x1 where sky[y * w + x] != 0 {
+                    let i = (y * w + x) * 4
+                    r += Float(rgba[i]); g += Float(rgba[i + 1]); b += Float(rgba[i + 2])
+                    count += 1
+                }
+                frac[y] = Float(count) / Float(sw)
+                let c = Float(max(count, 1))
+                prof[y * 3] = r / c; prof[y * 3 + 1] = g / c; prof[y * 3 + 2] = b / c
+            }
+            var all: [Double] = []
+            var bestY = -1
+            var bestE: Float = 0
+            for y in first..<last {
+                var inside = true
+                for k in (y - win)...(y + win) where frac[k] < 0.85 { inside = false; break }
+                guard inside else { continue }
+                var above: [Float] = [0, 0, 0], below: [Float] = [0, 0, 0]
+                for k in 1...win {
+                    for c in 0..<3 {
+                        above[c] += prof[(y - k) * 3 + c]
+                        below[c] += prof[(y + k) * 3 + c]
+                    }
+                }
+                let step = (abs(above[0] - below[0]) + abs(above[1] - below[1]) + abs(above[2] - below[2])) / Float(win)
+                all.append(Double(step))
+                let darker = ((above[0] + above[1] + above[2]) - (below[0] + below[1] + below[2])) / Float(3 * win)
+                if darker >= 8, step > bestE { bestE = step; bestY = y }
+            }
+            guard all.count >= 10, bestY >= 0 else { continue }
+            let typical = Float(median(all))
+            if bestE >= 18, bestE >= 3 * typical {
+                points.append((Float(x0) + Float(sw) / 2, Float(bestY)))
+            }
+        }
+        let needed = strips / 2
+        guard points.count >= needed else { return nil }
+        // The straight line through the most strips (any two points define a candidate).
+        let tolerance = Float(h) * 0.012
+        var bestInliers: [Int] = []
+        for i in 0..<points.count {
+            for j in (i + 1)..<points.count {
+                let k = (points[j].y - points[i].y) / (points[j].x - points[i].x)
+                if abs(k) * Float(w) > Float(h) * 0.06 { continue }
+                let c = points[i].y - k * points[i].x
+                let inliers = points.indices.filter { abs(points[$0].y - (k * points[$0].x + c)) < tolerance }
+                if inliers.count > bestInliers.count { bestInliers = inliers }
+            }
+        }
+        guard bestInliers.count >= needed else { return nil }
+        // Least squares through the inliers.
+        let n = Float(bestInliers.count)
+        let mx = bestInliers.reduce(Float(0)) { $0 + points[$1].x } / n
+        let my = bestInliers.reduce(Float(0)) { $0 + points[$1].y } / n
+        var sxy: Float = 0, sxx: Float = 0
+        for i in bestInliers {
+            sxy += (points[i].x - mx) * (points[i].y - my)
+            sxx += (points[i].x - mx) * (points[i].x - mx)
+        }
+        let slope = sxx > 0 ? sxy / sxx : 0
+        return (0..<w).map { my + slope * (Float($0) - mx) }
     }
 
     /// The best left-to-right ridge line inside the sky region, as a row per column (a row past

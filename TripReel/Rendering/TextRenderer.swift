@@ -775,6 +775,10 @@ final class TextRenderer {
         let q = FX.easeOut(local / 0.5)
         let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
         let x = title.maxX - Self.pad + 4
+        // A title that fills the width leaves no room beside it: stand the tag above its end.
+        if x + normalised.extent.width - Self.pad > FX.width - 28 {
+            return drawSkylineTag(overlay, title: title, local: local, keepsToEnd: keepsToEnd)
+        }
         let y = title.minY - Self.pad + CGFloat(1 - q) * -30
         return FX.opacity(FX.translated(normalised, x: x, y: y), q * (1 - exit))
     }
