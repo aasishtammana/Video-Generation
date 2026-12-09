@@ -32,7 +32,8 @@ enum ReelPlanner {
         let length = Double(settings.lengthSeconds)
 
         var pool = items
-        let hook = pool.remove(at: pickHook(pool, style: style))
+        let chosenOpening = settings.openingID.flatMap { id in pool.firstIndex { $0.id == id } }
+        let hook = pool.remove(at: chosenOpening ?? pickHook(pool, style: style))
 
         let entries: [Entry]
         switch style {

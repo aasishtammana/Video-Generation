@@ -29,6 +29,9 @@ final class AppModel: ObservableObject {
     var heroItem: MediaItem? {
         let chosen = items.filter { included.contains($0.id) }
         guard !chosen.isEmpty else { return nil }
+        if let id = settings.openingID, let picked = chosen.first(where: { $0.id == id }) {
+            return picked
+        }
         return chosen[ReelPlanner.pickHook(chosen, style: settings.style)]
     }
 
@@ -100,8 +103,19 @@ final class AppModel: ObservableObject {
     func toggle(_ item: MediaItem) {
         if included.contains(item.id) {
             included.remove(item.id)
+            if settings.openingID == item.id { settings.openingID = nil }
         } else {
             included.insert(item.id)
+        }
+    }
+
+    /// Opens the reel with this shot (or goes back to automatic if it already does).
+    func setOpening(_ item: MediaItem) {
+        if settings.openingID == item.id {
+            settings.openingID = nil
+        } else {
+            included.insert(item.id)
+            settings.openingID = item.id
         }
     }
 
@@ -227,6 +241,7 @@ final class AppModel: ObservableObject {
         items = []
         included = []
         settings.title = ""
+        settings.openingID = nil
         settings.subtitle = ""
         phase = .setup
     }

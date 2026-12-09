@@ -225,7 +225,7 @@ struct ReviewView: View {
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(Theme.secondaryText)
             }
-            Text("Tap to add or remove. The reel uses the strongest picks that fit the length.")
+            Text("Tap to add or remove. Press and hold a shot to open the reel with it.")
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(Theme.secondaryText)
             LazyVGrid(columns: columns, spacing: 4) {
@@ -236,6 +236,26 @@ struct ReviewView: View {
                             Theme.haptic()
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                                 model.toggle(item)
+                            }
+                        }
+                        .contextMenu {
+                            Button {
+                                withAnimation { model.setOpening(item) }
+                            } label: {
+                                if model.settings.openingID == item.id {
+                                    Label("Choose the opener for me", systemImage: "wand.and.stars")
+                                } else {
+                                    Label("Open the reel with this", systemImage: "star.fill")
+                                }
+                            }
+                            Button {
+                                withAnimation { model.toggle(item) }
+                            } label: {
+                                if model.included.contains(item.id) {
+                                    Label("Leave out", systemImage: "minus.circle")
+                                } else {
+                                    Label("Put back in", systemImage: "plus.circle")
+                                }
                             }
                         }
                 }
@@ -411,10 +431,16 @@ struct ShotCell: View {
             }
             .overlay(alignment: .topLeading) {
                 if isHero {
-                    Image(systemName: "star.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.yellow)
-                        .padding(6)
+                    HStack(spacing: 3) {
+                        Image(systemName: "star.fill")
+                        Text("OPENER")
+                    }
+                    .font(.system(size: 8, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.yellow))
+                    .padding(5)
                 }
             }
             .overlay(alignment: .bottomLeading) {

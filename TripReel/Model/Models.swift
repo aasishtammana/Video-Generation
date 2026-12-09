@@ -136,6 +136,8 @@ struct ReelSettings {
     var subtitle: String = ""
     var showDayLabels: Bool = false
     var seed: UInt64 = 1
+    /// The shot the user chose to open the reel with (nil = pick automatically).
+    var openingID: String? = nil
 }
 
 // MARK: - Analysed media
