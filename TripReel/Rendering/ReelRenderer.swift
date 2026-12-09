@@ -110,6 +110,7 @@ final class ReelRenderer {
             if !adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frameIndex), timescale: fps)) {
                 throw RenderError.writerFailed(writer.error?.localizedDescription ?? "append failed")
             }
+            lap("append")
             if frameIndex % 6 == 0 {
                 var peek: CGImage? = nil
                 if frameIndex % 12 == 0 {
@@ -119,6 +120,7 @@ final class ReelRenderer {
                     peek = context.createCGImage(small, from: small.extent)
                 }
                 progress(Double(frameIndex) / Double(totalFrames), peek)
+                lap("preview")
             }
         }
 

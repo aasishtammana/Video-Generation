@@ -63,7 +63,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TEST_RUNNER_AUTOTEST_STYLES: ${{ github.event.inputs.styles }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
+          # A push can ask for just some styles with "styles=cinematic,flash" in its message.
+          if [ -z "$TEST_RUNNER_AUTOTEST_STYLES" ]; then
+            export TEST_RUNNER_AUTOTEST_STYLES=$(printf '%s' "$COMMIT_MESSAGE" | grep -o 'styles=[a-z,]*' | head -n 1 | cut -d= -f2 || true)
+          fi
+          echo "styles: ${TEST_RUNNER_AUTOTEST_STYLES:-all}"
           mkdir -p out
           DATA=""
           publish_progress() {
