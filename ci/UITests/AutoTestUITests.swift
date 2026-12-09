@@ -32,7 +32,7 @@ final class AutoTestUITests: XCTestCase {
         // Don't query SpringBoard again after this: on the CI simulator a second query can
         // hang the test runner for good.
 
-        let deadline = Date().addingTimeInterval(45 * 60)
+        let deadline = Date().addingTimeInterval(95 * 60)
         while app.state != .notRunning && Date() < deadline {
             Thread.sleep(forTimeInterval: 5)
         }

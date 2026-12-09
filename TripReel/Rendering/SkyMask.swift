@@ -26,6 +26,19 @@ struct SkyMask {
         return Double(sky.reduce(0) { $0 + Int($1) }) / Double(sky.count)
     }
 
+    /// How much of a box (mask pixels, row 0 at the top) is sky, or a person in front of it.
+    func skyFraction(x0: Int, x1: Int, y0: Int, y1: Int, person: [UInt8]? = nil) -> Double {
+        let xa = max(0, x0), xb = min(width - 1, x1), ya = max(0, y0), yb = min(height - 1, y1)
+        guard xb > xa, yb > ya else { return 0 }
+        let people = person?.count == sky.count ? person : nil
+        var count = 0
+        for y in ya...yb {
+            let row = y * width
+            for x in xa...xb where sky[row + x] != 0 || (people?[row + x] ?? 0) > 127 { count += 1 }
+        }
+        return Double(count) / Double((xb - xa + 1) * (yb - ya + 1))
+    }
+
     /// The first row of land (scanning down from the top) for each column in `x0..<x1`, at the
     /// given percentile: the skyline behind a title spanning those columns. People (`person`,
     /// 0...255 per pixel) are skipped, since they stand in front of the title.
@@ -434,14 +447,19 @@ extension SkyMask {
     /// behind the land follows the exact ridge line, trees and rocks included.
     static func snap(_ coarse: CIImage, to guide: CIImage, canvas: CGRect) -> CIImage {
         guard let filter = CIFilter(name: "CIGuidedFilter") else { return coarse }
+        // At half size: edges land within a pixel or two and it costs a quarter as much.
+        let half = CGAffineTransform(scaleX: 0.5, y: 0.5)
+        let small = canvas.applying(half)
         let luma = guide.applyingFilter("CIColorControls", parameters: [
             kCIInputSaturationKey: 0.0, kCIInputContrastKey: 1.0, kCIInputBrightnessKey: 0.0,
-        ]).cropped(to: canvas)
-        filter.setValue(coarse, forKey: kCIInputImageKey)
+        ]).transformed(by: half).cropped(to: small)
+        filter.setValue(coarse.transformed(by: half).cropped(to: small), forKey: kCIInputImageKey)
         filter.setValue(luma, forKey: "inputGuideImage")
-        filter.setValue(7.0, forKey: kCIInputRadiusKey)
+        filter.setValue(4.0, forKey: kCIInputRadiusKey)
         filter.setValue(0.0004, forKey: "inputEpsilon")
-        guard let snapped = filter.outputImage?.cropped(to: canvas) else { return coarse }
+        guard let output = filter.outputImage else { return coarse }
+        let snapped = output.cropped(to: small).clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: 2, y: 2)).cropped(to: canvas)
         // Firm the edge up again (a slight anti-aliased ramp, not a blur).
         return snapped.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: 2.2, y: 0, z: 0, w: 0),

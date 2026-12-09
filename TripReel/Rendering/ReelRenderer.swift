@@ -474,14 +474,17 @@ final class ReelRenderer {
     private func skyPortal(from a: Int, to b: Int, p: Double, t: Double) -> CIImage {
         let from = shot(a, at: t)
         var skyMask: CIImage? = nil
-        if let cache = portalSkyCache, cache.segment == a, abs(cache.t - t) < 0.07 {
-            skyMask = cache.mask
+        // One look at A's sky per transition (it moves very little in 0.75 s); the edge is
+        // snapped to each frame.
+        if let cache = portalSkyCache, cache.segment == a {
+            skyMask = cache.mask.map { SkyMask.snap($0, to: from, canvas: FX.canvas) }
         } else {
+            var coarse: CIImage? = nil
             if let sky = SkyMask.analyse(from, canvas: FX.canvas, context: context), sky.fraction > 0.05 {
-                skyMask = sky.image(canvas: FX.canvas, guide: from)
+                coarse = sky.image(canvas: FX.canvas)
             }
-            if skyMask == nil, let cache = portalSkyCache, cache.segment == a { skyMask = cache.mask }
-            portalSkyCache = (a, t, skyMask)
+            portalSkyCache = (a, t, coarse)
+            skyMask = coarse.map { SkyMask.snap($0, to: from, canvas: FX.canvas) }
         }
         guard let sky = skyMask else {
             return transition(.whip(.up), from: a, to: b, p: p, t: t)
@@ -765,8 +768,25 @@ final class ReelRenderer {
             text.skylineMaxSize = nil
             return
         }
+        // Too little sky for a title that reads: keep the classic title in front.
+        guard metrics.capHeight >= FX.height * 0.085 else {
+            AutoTest.trace("  skyline: title would be too small (\(Int(metrics.capHeight)) px); classic title instead")
+            text.skylineMaxSize = nil
+            return
+        }
         var base = skylineY + 0.2 * metrics.capHeight
         base = max(base, metrics.capHeight * 1.6 + FX.height * 0.06)            // keep it in frame
+        // Most of the letters must show: a peak in the middle can hide half the word.
+        let toSmallY = CGFloat(sky.height) / FX.height
+        let visible = sky.skyFraction(x0: Int((FX.width - metrics.width) / 2 * toSmall),
+                                      x1: Int((FX.width + metrics.width) / 2 * toSmall),
+                                      y0: Int((base - metrics.capHeight) * toSmallY),
+                                      y1: Int(base * toSmallY), person: person)
+        AutoTest.trace("  skyline: \(Int(visible * 100))% of the title would show")
+        guard visible >= 0.7 else {
+            text.skylineMaxSize = nil
+            return
+        }
         text.skylineBaseline = FX.height - base
         AutoTest.trace("  skyline: title rests at \(Int(base)) px from the top")
     }

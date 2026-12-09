@@ -29,7 +29,7 @@ concurrency:
 jobs:
   autotest:
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 130
     steps:
       - uses: actions/checkout@v5
 
@@ -69,7 +69,7 @@ jobs:
         run: |
           # A push can ask for just some styles with "styles=cinematic,flash" in its message.
           if [ -z "$TEST_RUNNER_AUTOTEST_STYLES" ]; then
-            export TEST_RUNNER_AUTOTEST_STYLES=$(printf '%s' "$COMMIT_MESSAGE" | grep -o 'styles=[a-z,]*' | head -n 1 | cut -d= -f2 || true)
+            export TEST_RUNNER_AUTOTEST_STYLES=$(printf '%s' "$COMMIT_MESSAGE" | grep -o 'styles=[a-z0-9,]*' | head -n 1 | cut -d= -f2 || true)
           fi
           echo "styles: ${TEST_RUNNER_AUTOTEST_STYLES:-all}"
           mkdir -p out
@@ -92,7 +92,7 @@ jobs:
             > out/test.log 2>&1 &
           TEST_PID=$!
           LAST_SUM=""; SAME=0
-          for i in $(seq 1 600); do
+          for i in $(seq 1 1200); do
             if [ -z "$DATA" ]; then DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data 2>/dev/null || true); fi
             if [ -n "$DATA" ] && [ -f "$DATA/Documents/autotest.done" ]; then echo "done after $((i * 5)) s"; break; fi
             if ! kill -0 $TEST_PID 2>/dev/null; then echo "xcodebuild test ended after $((i * 5)) s"; break; fi

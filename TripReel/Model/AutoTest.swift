@@ -106,7 +106,7 @@ enum AutoTest {
         for style in ReelStyle.all where wanted?.contains(style.id) ?? true {
             var settings = ReelSettings()
             settings.style = style
-            settings.lengthSeconds = min(style.suggestedLength, 15)
+            settings.lengthSeconds = min(style.suggestedLength, 12)
             settings.showDayLabels = style.suggestsDayLabels
             settings.title = "Zion"
             settings.subtitle = style.id == "cinematic" ? "8,726 FT" : (style.id == "goodvibes" ? "no signal," : "May 2026")

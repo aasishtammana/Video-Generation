@@ -117,8 +117,8 @@ final class TextRenderer {
             return TitleSpec(fontName: "VT323-Regular", maxSize: 170, minSize: 60, kernRatio: 0.03,
                              maxWidth: FX.width - 160, centerY: 0.5, shadow: true)
         case .portal:
-            return TitleSpec(fontName: "Anton-Regular", maxSize: 1100, minSize: 200, kernRatio: 0,
-                             maxWidth: FX.width - 50, centerY: 0.5, shadow: false)
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 1100, minSize: 200, kernRatio: 0.01,
+                             maxWidth: FX.width - 140, centerY: 0.5, shadow: false)
         case .statement:
             return TitleSpec(fontName: "Anton-Regular", maxSize: 280, minSize: 90, kernRatio: 0.02,
                              maxWidth: FX.width - 110, centerY: 0.6, shadow: true)
@@ -725,10 +725,22 @@ final class TextRenderer {
 
     private func drawSubtitle(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
         // Scales with the title (about a quarter of its letter height), within readable limits.
-        let size = (max(40, min(64, (titleRect?.height ?? 160) * 0.26)) / 2).rounded() * 2
-        let font = Self.font("AvenirNext-DemiBold", size, fallback: .semibold)
-        guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: size * 0.28, alpha: 0.95),
-                                key: "S|\(size)|\(overlay.text)") else { return nil }
+        var size = (max(40, min(64, (titleRect?.height ?? 160) * 0.26)) / 2).rounded() * 2
+        // In the title's family: tape text on the camcorder, an italic serif under handwriting.
+        var fontName = "AvenirNext-DemiBold"
+        var kern = size * 0.28
+        if fontOverride == .vcr || (fontOverride == nil && frame == .camcorder) {
+            fontName = "VT323-Regular"; size = (size * 1.35).rounded(); kern = size * 0.08
+        } else if [.script, .didot, .playfair].contains(fontOverride)
+                    || (fontOverride == nil && (frame == .journal || frame == .prints)) {
+            fontName = "PlayfairDisplay-Italic"; size = (size * 1.15).rounded(); kern = size * 0.04
+        }
+        let onPaper = frame == .journal && colorOverride == nil
+        let font = Self.font(fontName, size, fallback: .semibold)
+        guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: kern, alpha: 0.95,
+                                                                          color: onPaper ? Self.ink : titleColor),
+                                key: "S|\(fontName)|\(styleKey)|\(onPaper)|\(size)|\(overlay.text)",
+                                shadow: !onPaper) else { return nil }
         let q = FX.easeOut(local / 0.5)
         let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.3, keepsToEnd: keepsToEnd))
         let x = (FX.width - image.extent.width) / 2
