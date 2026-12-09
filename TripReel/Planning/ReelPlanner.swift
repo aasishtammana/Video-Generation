@@ -48,7 +48,7 @@ enum ReelPlanner {
                                   burstChance: 0.3, rng: &rng)
         case .chill:
             entries = planFlowing(hook: hook, pool: pool, length: length, beat: beat,
-                                  photoBeats: [4, 4, 5], videoBeats: [5, 6], hookBeats: 6, outroBeats: 6,
+                                  photoBeats: [3, 4, 4], videoBeats: [4, 5], hookBeats: 6, outroBeats: 5,
                                   burstChance: 0, rng: &rng)
         }
         return build(entries: entries, settings: settings, params: params, placeNames: placeNames, rng: &rng)
