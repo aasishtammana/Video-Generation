@@ -58,6 +58,8 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl addmedia "$UDID" "$RUNNER_TEMP"/media/*
+          # Grant photo access up front so the run never depends on tapping the alert.
+          xcrun simctl privacy "$UDID" grant photos com.tripreel.app || true
 
       - name: Run the autotest
         env:
