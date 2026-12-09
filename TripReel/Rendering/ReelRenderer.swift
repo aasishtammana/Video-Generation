@@ -193,7 +193,7 @@ final class ReelRenderer {
         for i in plan.segments.indices {
             let segment = plan.segments[i]
             let visibleFrom = segment.start - inPad(i)
-            let visibleTo = segment.end + outPad(i)
+            let visibleTo = segment.end + outPad(i) + (plan.frame == .split ? 0.8 : 0)
             if visibleTo < t - 0.05 {
                 if prepared.contains(i) {
                     photos[i] = nil
@@ -534,7 +534,13 @@ final class ReelRenderer {
             let parts = printParts(i, at: t)
             return parts.print.composited(over: parts.background).cropped(to: FX.canvas)
         case .split:
-            return frames.split(baseShot(i, at: t), local: t - plan.segments[i].start, segmentIndex: i)
+            let local = t - plan.segments[i].start
+            var previous: CIImage? = nil
+            if i > 0 && local > -0.01 && local < 0.75 {
+                // The last shot's panels stay underneath while the new ones slide in.
+                previous = baseShot(i - 1, at: plan.segments[i - 1].end - 0.001)
+            }
+            return frames.split(baseShot(i, at: t), local: local, segmentIndex: i, previous: previous)
         default:
             return baseShot(i, at: t)
         }

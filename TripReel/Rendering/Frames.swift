@@ -239,9 +239,13 @@ final class Frames {
     }
 
     /// Split screen: wide, mid and close crops of the shot in three panels that slide in one by one.
-    func split(_ picture: CIImage, local: Double, segmentIndex: Int) -> CIImage {
+    /// - Parameter previous: the shot before, whose panels stay until the new ones cover them.
+    func split(_ picture: CIImage, local: Double, segmentIndex: Int, previous: CIImage? = nil) -> CIImage {
         let zooms: [CGFloat] = [1.0, 1.6, 2.3]
         var out = CIImage(color: CIColor(red: 0.04, green: 0.04, blue: 0.04)).cropped(to: FX.canvas)
+        if let previous, segmentIndex > 0 {
+            out = split(previous, local: 10, segmentIndex: segmentIndex - 1)
+        }
         for (k, panel) in FrameGeometry.splitPanels.enumerated() {
             let q = FX.easeOutExpo((local - Double(k) * 0.12) / 0.45)
             guard q > 0 else { continue }

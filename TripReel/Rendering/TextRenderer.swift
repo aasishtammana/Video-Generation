@@ -70,6 +70,8 @@ final class TextRenderer {
     /// The look's title spec with the user's font, if they picked one.
     private func spec(for look: TitleLook) -> TitleSpec {
         var spec = Self.spec(for: look)
+        // On the journal page the title has to fit in the strip above the photo.
+        if frame == .journal { spec.maxSize = min(spec.maxSize, 180) }
         guard let font = fontOverride else { return spec }
         // The portal needs thick letters to see the shot through.
         if look == .portal && ![.anton, .bebas, .heavy, .futura].contains(font) { return spec }
@@ -275,7 +277,7 @@ final class TextRenderer {
         let layout = titleLayout(overlay.text, look: look)
         let spec = self.spec(for: look)
         var centerY = FX.height * spec.centerY
-        if frame == .journal { centerY = FX.height * 0.885 }      // on the paper, above the photo
+        if frame == .journal { centerY = FX.height * 0.9 }        // on the paper, above the photo
         let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
         let originY = centerY - layout.height / 2
         // The box the capital letters fill (Core Image coordinates: y grows upwards).
@@ -549,13 +551,13 @@ final class TextRenderer {
         var out: CIImage? = nil
         let numberFont = Self.font("Anton-Regular", 340)
         if let digits = image(number, attributes: Self.attributes(font: numberFont, kern: 0), key: "N|\(number)") {
-            let placed = FX.translated(digits, x: 50 - Self.pad + slide, y: FX.height * 0.12 - Self.pad)
+            let placed = FX.translated(digits, x: 84 - Self.pad + slide, y: FX.height * 0.12 - Self.pad)
             out = placed
         }
         if !place.isEmpty {
             let font = Self.font("BebasNeue-Regular", 78)
             if let label = image(place, attributes: Self.attributes(font: font, kern: 5), key: "O|\(place)") {
-                let placed = FX.translated(label, x: 60 - Self.pad + slide * 0.6, y: FX.height * 0.12 - Self.pad - 70)
+                let placed = FX.translated(label, x: 92 - Self.pad + slide * 0.6, y: FX.height * 0.12 - Self.pad - 70)
                 out = out.map { placed.composited(over: $0) } ?? placed
             }
         }
@@ -745,7 +747,9 @@ final class TextRenderer {
         let q = FX.easeOut(local / 0.5)
         let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.3, keepsToEnd: keepsToEnd))
         let x = (FX.width - image.extent.width) / 2
-        let below = (titleRect?.minY ?? FX.height * 0.5) - image.extent.height + Self.pad - 34
+        var below = (titleRect?.minY ?? FX.height * 0.5) - image.extent.height + Self.pad - 34
+        // Journal: under the photo there's room, above it there isn't.
+        if frame == .journal { below = FX.height * 0.07 - Self.pad }
         let y = below + CGFloat(1 - q) * -24 + CGFloat(exit) * 40
         return FX.opacity(FX.translated(image, x: x, y: y), q * (1 - exit))
     }
