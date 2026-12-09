@@ -550,19 +550,27 @@ final class ReelRenderer {
         // Needs real sky above the ridge and land that isn't just the bottom edge.
         guard skylineY > FX.height * 0.12, skylineY < FX.height * 0.8 else { return }
         // The letters sink a fifth of their height behind the ridge, and the tag sits above
-        // them: shrink the title if it wouldn't fit in the sky.
-        let room = (skylineY - FX.height * 0.06) / 1.4
-        if metrics.capHeight > room {
-            guard room >= 60 else { return }
+        // them: shrink the title until it fits in the sky (a narrower title rests on a slightly
+        // different stretch of ridge, so measure again each time).
+        for _ in 0..<4 {
+            let room = (skylineY - FX.height * 0.06) / 1.4
+            if metrics.capHeight <= room * 1.08 { break }
+            guard room >= 60 else {
+                text.skylineMaxSize = nil
+                return
+            }
             text.skylineMaxSize = (metrics.size * room / metrics.capHeight).rounded(.down)
             metrics = text.titleMetrics(title.text, look: .reveal)
             skylineY = skyline(width: metrics.width)
             AutoTest.trace("  skyline: title shrunk to \(Int(metrics.size)) pt, ridge at \(Int(skylineY)) px")
-            guard skylineY > FX.height * 0.12, skylineY < FX.height * 0.8,
-                  skylineY - FX.height * 0.06 >= metrics.capHeight * 1.2 else {
+            guard skylineY > FX.height * 0.12, skylineY < FX.height * 0.8 else {
                 text.skylineMaxSize = nil
                 return
             }
+        }
+        guard metrics.capHeight <= (skylineY - FX.height * 0.06) / 1.4 * 1.2 else {
+            text.skylineMaxSize = nil
+            return
         }
         var base = skylineY + 0.2 * metrics.capHeight
         base = max(base, metrics.capHeight * 1.6 + FX.height * 0.06)            // keep it in frame
@@ -573,7 +581,7 @@ final class ReelRenderer {
     /// The sky in a frame, for clipping the skyline title. Recomputed every few frames; keeps
     /// the last good mask if one frame can't be read.
     private func skyMask(for frame: CIImage, frameIndex: Int, isVideo: Bool) -> CIImage? {
-        let every = isVideo ? 2 : 3
+        let every = isVideo ? 3 : 6
         if let cache = skyCache, frameIndex - cache.frame < every, frameIndex >= cache.frame {
             return cache.mask
         }
