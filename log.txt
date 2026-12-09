@@ -1,0 +1,10 @@
+in/p00.ppm 480x853 sky 0.326 skyline 274.0 171 ms
+in/p03.ppm 480x853 sky 0.660 skyline 564.8 198 ms
+in/p06.ppm 480x853 sky 0.242 skyline 179.0 168 ms
+in/p09.ppm 480x853 sky 0.721 skyline 560.4 191 ms
+in/p12.ppm 480x853 sky 0.437 skyline 419.0 173 ms
+in/p17.ppm 480x853 sky 0.195 skyline 74.0 172 ms
+in/p20.ppm 480x853 sky 0.431 skyline 333.4 196 ms
+in/p25.ppm 480x853 sky 0.270 skyline 196.0 171 ms
+in/p33.ppm 480x853 sky 0.434 skyline 210.4 146 ms
+in/p34.ppm 480x853 sky 0.256 skyline 198.0 152 ms
