@@ -66,6 +66,8 @@ jobs:
           xcrun simctl addmedia "$UDID" "$RUNNER_TEMP"/media/*
           xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/TripReel.app
           xcrun simctl privacy "$UDID" grant all com.tripreel.app
+          xcrun simctl privacy "$UDID" grant photos com.tripreel.app || true
+          xcrun simctl privacy "$UDID" grant photos-add com.tripreel.app || true
 
       - name: Run the autotest
         env:

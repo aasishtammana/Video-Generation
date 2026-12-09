@@ -19,7 +19,22 @@ enum AutoTest {
         func note(_ line: String) { recorder.note(line) }
         note("started")
 
-        let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        note("photo access before asking: \(status.rawValue)")
+        if status == .notDetermined {
+            // Ask, but don't wait forever if a permission alert is sitting there unanswered.
+            status = await withCheckedContinuation { (continuation: CheckedContinuation<PHAuthorizationStatus, Never>) in
+                let once = OnceFlag()
+                PHPhotoLibrary.requestAuthorization(for: .readWrite) { result in
+                    if once.claim() { continuation.resume(returning: result) }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                    if once.claim() {
+                        continuation.resume(returning: PHPhotoLibrary.authorizationStatus(for: .readWrite))
+                    }
+                }
+            }
+        }
         note("photo access: \(status.rawValue)")
 
         let assets = PhotoLibrary.fetchAssets(from: .distantPast, to: .distantFuture)
