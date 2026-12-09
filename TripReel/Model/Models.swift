@@ -25,7 +25,7 @@ enum Rhythm: String {
 }
 
 /// What is drawn around the shots.
-enum FrameKind: String {
+enum FrameKind: String, Codable {
     case none
     /// Black bars top and bottom.
     case letterbox
@@ -102,7 +102,7 @@ struct ReelStyle: Identifiable, Equatable {
     var beat: Double { 60.0 / bpm }
 }
 
-enum TitleLook: Equatable {
+enum TitleLook: Equatable, Codable {
     case reveal     // huge condensed letters; rises from behind the skyline when there is one (Cinematic)
     case punch      // big word slamming in (Flash)
     case type       // typewriter letters with an underline (Beat)
@@ -127,7 +127,7 @@ struct StyleParams {
     var beat: Double { 60.0 / bpm }
 }
 
-enum Look: String, CaseIterable, Identifiable {
+enum Look: String, CaseIterable, Identifiable, Codable {
     case natural, vivid, warm, tealOrange, film, faded, moody, mono
 
     var id: String { rawValue }
@@ -221,11 +221,11 @@ struct MediaItem: Identifiable {
 
 // MARK: - Plan
 
-enum WhipDirection: Equatable {
+enum WhipDirection: Equatable, Codable {
     case left, right, up, down
 }
 
-enum TransitionKind: Equatable {
+enum TransitionKind: Equatable, Codable {
     case cut
     case zoomPunch
     case whip(WhipDirection)
@@ -268,7 +268,7 @@ enum TransitionKind: Equatable {
     }
 }
 
-enum MotionKind: Equatable {
+enum MotionKind: Equatable, Codable {
     case zoomIn
     case zoomOut
     case pan(dx: Double, dy: Double)  // direction of travel, unit-ish
@@ -277,7 +277,7 @@ enum MotionKind: Equatable {
 }
 
 /// How a video clip's playback speed changes over the segment.
-enum SpeedCurve: Equatable {
+enum SpeedCurve: Equatable, Codable {
     case constant(Double)
     /// speed(x) = base + (peak - base) * sin²(πx), x = 0...1 over the segment.
     case ramp(base: Double, peak: Double)
@@ -322,7 +322,7 @@ struct Segment {
     var end: Double { start + duration }
 }
 
-enum TextStyle: Equatable {
+enum TextStyle: Equatable, Codable {
     case title(TitleLook)   // the opening title
     case subtitle           // small line under the title
     case tag                // small vertical text at the end of a Cinematic title ("13,123 FT")
@@ -332,7 +332,7 @@ enum TextStyle: Equatable {
     case note               // a handwritten date on the print or page
 }
 
-struct TextOverlay {
+struct TextOverlay: Codable {
     var text: String
     var style: TextStyle
     var start: Double
@@ -364,7 +364,7 @@ struct ReelPlan {
 }
 
 /// Title fonts the user can switch to in the editor.
-enum TitleFont: String, CaseIterable, Identifiable {
+enum TitleFont: String, CaseIterable, Identifiable, Codable {
     case anton, bebas, heavy, thin, futura, didot, playfair, script, typewriter, vcr
 
     var id: String { rawValue }
@@ -415,7 +415,7 @@ enum TitleFont: String, CaseIterable, Identifiable {
 }
 
 /// Title colours the user can switch to in the editor.
-enum TitleColor: String, CaseIterable, Identifiable {
+enum TitleColor: String, CaseIterable, Identifiable, Codable {
     case white, cream, sun, coral, sky, black
 
     var id: String { rawValue }

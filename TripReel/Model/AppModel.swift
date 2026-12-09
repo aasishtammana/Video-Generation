@@ -27,6 +27,11 @@ final class AppModel: ObservableObject {
     /// The plan was edited since it was last rendered.
     @Published var planEdited = false
     @Published var editorOpen = false
+    /// Reels made before, newest first.
+    @Published var savedReels: [ReelLibrary.Summary] = []
+    /// The saved reel on screen (nil until the first render of a new reel).
+    private var reelID: String?
+    private var reelCreated: Date?
 
     private var work: Task<Void, Never>?
     /// Where cancelling a render goes back to.
@@ -83,6 +88,8 @@ final class AppModel: ObservableObject {
     func findShots() {
         work?.cancel()
         errorMessage = nil
+        reelID = nil
+        reelCreated = nil
         work = Task {
             var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             if status == .notDetermined {
@@ -248,7 +255,7 @@ final class AppModel: ObservableObject {
         let previous = outputURL
         returnPhase = fromEditor && previous != nil ? .finished : .review
         if !fromEditor {
-            if let previous { try? FileManager.default.removeItem(at: previous) }
+            if let previous, !Self.isInLibrary(previous) { try? FileManager.default.removeItem(at: previous) }
             outputURL = nil
         }
         livePreview = nil
@@ -270,8 +277,17 @@ final class AppModel: ObservableObject {
                         }
                     }
                 }
-                if let previous, previous != url { try? FileManager.default.removeItem(at: previous) }
-                outputURL = url
+                if let previous, previous != url, !Self.isInLibrary(previous) {
+                    try? FileManager.default.removeItem(at: previous)
+                }
+                // Keep it in Your reels, to open and edit again later.
+                let id = reelID ?? UUID().uuidString
+                reelID = id
+                if reelCreated == nil { reelCreated = Date() }
+                let kept = ReelLibrary.save(id: id, created: reelCreated, plan: plan, settings: settings, items: items,
+                                            included: included, placeNames: placeNames, video: url)
+                outputURL = kept ?? url
+                refreshLibrary()
                 phase = .finished
             } catch is CancellationError {
                 if fromEditor { planEdited = true }
@@ -349,12 +365,69 @@ final class AppModel: ObservableObject {
 
     func startOver() {
         work?.cancel()
+        reelID = nil
+        reelCreated = nil
+        outputURL = nil
+        plan = nil
+        planEdited = false
         items = []
         included = []
         settings.title = ""
         settings.openingID = nil
         settings.subtitle = ""
         phase = .setup
+    }
+
+    // MARK: Your reels
+
+    private static func isInLibrary(_ url: URL) -> Bool {
+        url.standardizedFileURL.path.hasPrefix(ReelLibrary.root.standardizedFileURL.path)
+    }
+
+    func refreshLibrary() {
+        savedReels = ReelLibrary.list()
+    }
+
+    /// Opens a reel made before, ready to watch and edit.
+    func openSaved(_ id: String) {
+        work?.cancel()
+        errorMessage = nil
+        Task {
+            var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            if status == .notDetermined {
+                status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            }
+            guard status == .authorized || status == .limited else {
+                errorMessage = "TripReel needs access to your photos. Turn it on in Settings > TripReel > Photos."
+                return
+            }
+            guard let restored = ReelLibrary.load(id) else {
+                errorMessage = "Couldn't open that reel: its photos may have been deleted."
+                return
+            }
+            reelID = id
+            reelCreated = restored.created
+            settings = restored.settings
+            items = restored.items
+            included = restored.included
+            placeNames = restored.placeNames
+            plan = restored.plan
+            outputURL = restored.video
+            // No video kept (or shots went missing): it needs rendering again.
+            planEdited = restored.video == nil
+            returnPhase = .finished
+            phase = .finished
+        }
+    }
+
+    func deleteSaved(_ id: String) {
+        if id == reelID {
+            reelID = nil
+            reelCreated = nil
+        }
+        if let url = outputURL, url == ReelLibrary.videoURL(id) { outputURL = nil }
+        ReelLibrary.delete(id)
+        refreshLibrary()
     }
 
     func saveToPhotos() async -> Bool {

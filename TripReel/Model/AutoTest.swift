@@ -162,6 +162,20 @@ enum AutoTest {
             await checkEditing(first.plan, settings: first.settings, places: first.places, documents: documents)
             model.plan = first.plan
             model.settings = first.settings
+            // Your reels: save the first one, read it back, and show it on the first screen.
+            let rendered = documents.appendingPathComponent("\(first.settings.style.id).mp4")
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("autotest-copy.mp4")
+            try? FileManager.default.removeItem(at: copy)
+            try? FileManager.default.copyItem(at: rendered, to: copy)
+            ReelLibrary.delete("autotest")
+            ReelLibrary.save(id: "autotest", created: nil, plan: first.plan, settings: first.settings, items: kept,
+                             included: Set(kept.map { $0.id }), placeNames: first.places, video: copy)
+            if let back = ReelLibrary.load("autotest") {
+                note("library: saved and read back \(back.plan.segments.count) shots, \(back.items.count) items, video \(back.video != nil)")
+            } else {
+                note("library: FAILED to read the saved reel back")
+            }
+            model.refreshLibrary()
         }
         let firstReel = styles.first { ($0["ok"] as? Bool) == true }
             .flatMap { $0["style"] as? String }

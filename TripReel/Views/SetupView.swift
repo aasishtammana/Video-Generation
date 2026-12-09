@@ -38,7 +38,11 @@ struct SetupView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
                     header
-                    steps
+                    if !model.savedReels.isEmpty {
+                        yourReels
+                    } else {
+                        steps
+                    }
                     sourcePicker
                     if mode == .dates {
                         datesCard
@@ -72,6 +76,7 @@ struct SetupView: View {
         }
         .onAppear {
             if albumChosen { mode = .album }
+            model.refreshLibrary()
             withAnimation(.spring(response: 0.7, dampingFraction: 0.8)) { appeared = true }
         }
     }
@@ -99,6 +104,33 @@ struct SetupView: View {
             StepBadge(icon: "wand.and.stars", text: "Picks the\nbest shots")
             StepBadge(icon: "metronome.fill", text: "Cuts to\nthe beat")
             StepBadge(icon: "paperplane.fill", text: "Ready for\nInstagram")
+        }
+    }
+
+    private var yourReels: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionLabel(text: "Your reels")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(model.savedReels) { reel in
+                        SavedReelCard(reel: reel) {
+                            Theme.haptic()
+                            model.openSaved(reel.id)
+                        }
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                model.deleteSaved(reel.id)
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            Text("Tap one to watch it again or change anything in it.")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(Theme.secondaryText)
         }
     }
 
@@ -332,5 +364,54 @@ private struct AlbumTile: View {
             text += " · " + (a == b ? a : "\(a) – \(b)")
         }
         return text
+    }
+}
+
+/// A reel made before: its cover, title and style.
+private struct SavedReelCard: View {
+    let reel: ReelLibrary.Summary
+    let action: () -> Void
+    @State private var cover: UIImage?
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 5) {
+                ZStack {
+                    Theme.sunsetDiagonal.opacity(0.3)
+                    if let cover {
+                        Image(uiImage: cover).resizable().scaledToFill()
+                    }
+                    if !reel.hasVideo {
+                        Image(systemName: "arrow.clockwise.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+                .frame(width: 92, height: 164)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.cardBorder))
+                .overlay(alignment: .bottomTrailing) {
+                    Text("\(Int(reel.duration.rounded()))s")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(6)
+                }
+                Text(reel.title)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                Text(reel.style)
+                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+            }
+            .frame(width: 92)
+        }
+        .buttonStyle(.plain)
+        .task(id: reel.cover) {
+            guard let url = reel.cover, let data = try? Data(contentsOf: url) else { return }
+            cover = UIImage(data: data)
+        }
     }
 }

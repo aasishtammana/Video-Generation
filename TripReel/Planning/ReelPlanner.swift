@@ -6,7 +6,7 @@ import CoreGraphics
 /// structure, modelled on reels that do well on Instagram; all cuts land on a beat grid.
 enum ReelPlanner {
 
-    enum Role {
+    enum Role: String, Codable {
         case hook       // opening shot under the title
         case main       // regular shot
         case burst      // quick one-beat shot inside a run
