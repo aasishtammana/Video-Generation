@@ -29,7 +29,7 @@ concurrency:
 jobs:
   autotest:
     runs-on: macos-15
-    timeout-minutes: 80
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 
@@ -41,18 +41,9 @@ jobs:
       - name: Make test media
         run: python3 ci/make_test_media.py "$RUNNER_TEMP/media"
 
-      - name: Build for simulator
-        run: |
-          set -o pipefail
-          xcodegen generate
-          xcodebuild -project TripReel.xcodeproj -scheme TripReel -configuration Release \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
-            build 2>&1 | tail -n 30
-
       - name: Boot simulator and load the trip
         run: |
+          xcodegen generate
           UDID=$(xcrun simctl list devices available -j | python3 -c "
           import json, sys
           d = json.load(sys.stdin)['devices']
@@ -64,39 +55,41 @@ jobs:
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl addmedia "$UDID" "$RUNNER_TEMP"/media/*
-          xcrun simctl install "$UDID" build/Build/Products/Release-iphonesimulator/TripReel.app
-          xcrun simctl privacy "$UDID" grant all com.tripreel.app
-          xcrun simctl privacy "$UDID" grant photos com.tripreel.app || true
-          xcrun simctl privacy "$UDID" grant photos-add com.tripreel.app || true
 
       - name: Run the autotest
         env:
           GH_TOKEN: ${{ github.token }}
+          TEST_RUNNER_AUTOTEST_STYLES: ${{ github.event.inputs.styles }}
         run: |
+          mkdir -p out
+          DATA=""
           publish_progress() {
             rm -rf /tmp/prog && mkdir -p /tmp/prog
-            cp "$DATA/Documents/progress.txt" /tmp/prog/ 2>/dev/null || true
-            cp "$GITHUB_WORKSPACE"/out/std*.txt /tmp/prog/ 2>/dev/null || true
+            [ -n "$DATA" ] && cp "$DATA/Documents/progress.txt" /tmp/prog/ 2>/dev/null || true
+            tail -n 60 "$GITHUB_WORKSPACE/out/test.log" > /tmp/prog/test-tail.txt 2>/dev/null || true
             date -u > /tmp/prog/updated.txt
             (cd /tmp/prog && git init -q && git add -A && \
               git -c user.name=ci -c user.email=ci@example.com commit -qm progress && \
               git push -fq "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:ci-progress) || true
           }
-          mkdir -p out
-          SIMCTL_CHILD_AUTOTEST_STYLES="${{ github.event.inputs.styles }}" \
-            xcrun simctl launch --terminate-running-process --stdout="$PWD/out/stdout.txt" --stderr="$PWD/out/stderr.txt" \
-            "$UDID" com.tripreel.app -autotest
-          DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data)
-          for i in $(seq 1 420); do
-            if [ -f "$DATA/Documents/autotest.done" ]; then echo "done after $((i * 5)) s"; break; fi
-            if [ $((i % 12)) -eq 0 ]; then echo "--- $((i * 5)) s"; tail -n 3 "$DATA/Documents/progress.txt" 2>/dev/null || true; publish_progress; fi
+          xcodebuild test -project TripReel.xcodeproj -scheme TripReel -configuration Release \
+            -destination "id=$UDID" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=- \
+            > out/test.log 2>&1 &
+          TEST_PID=$!
+          for i in $(seq 1 600); do
+            if [ -z "$DATA" ]; then DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data 2>/dev/null || true); fi
+            if [ -n "$DATA" ] && [ -f "$DATA/Documents/autotest.done" ]; then echo "done after $((i * 5)) s"; break; fi
+            if ! kill -0 $TEST_PID 2>/dev/null; then echo "xcodebuild test ended after $((i * 5)) s"; break; fi
+            if [ $((i % 12)) -eq 0 ]; then echo "--- $((i * 5)) s"; publish_progress; fi
             sleep 5
           done
+          wait $TEST_PID || echo "xcodebuild test exit code $?"
+          if [ -z "$DATA" ]; then DATA=$(xcrun simctl get_app_container "$UDID" com.tripreel.app data 2>/dev/null || true); fi
           publish_progress
-          mkdir -p out
-          cp -R "$DATA/Documents/." out/ || true
+          [ -n "$DATA" ] && cp -R "$DATA/Documents/." out/ || true
+          grep -E "error:|AUTOTEST|Test Case|passed|failed" out/test.log | tail -n 40 || true
           ls -la out
-          xcrun simctl spawn "$UDID" log show --last 40m --predicate 'process == "TripReel"' --style compact 2>/dev/null | grep -v "CFPrefsD" | tail -n 400 > out/device.log || true
           tail -n 5 out/progress.txt 2>/dev/null | while IFS= read -r line; do echo "::notice title=autotest::$line"; done
           test -f out/autotest.done
 
