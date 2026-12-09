@@ -298,9 +298,11 @@ final class TextRenderer {
     }
 
     private func drawSubtitle(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
-        let font = Self.font("AvenirNext-DemiBold", 42, fallback: .semibold)
-        guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: 12, alpha: 0.92),
-                                key: "S|\(overlay.text)") else { return nil }
+        // Scales with the title (about a quarter of its letter height), within readable limits.
+        let size = (max(40, min(64, (titleRect?.height ?? 160) * 0.26)) / 2).rounded() * 2
+        let font = Self.font("AvenirNext-DemiBold", size, fallback: .semibold)
+        guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: size * 0.28, alpha: 0.95),
+                                key: "S|\(size)|\(overlay.text)") else { return nil }
         let q = FX.easeOut(local / 0.5)
         let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.3, keepsToEnd: keepsToEnd))
         let x = (FX.width - image.extent.width) / 2
@@ -332,8 +334,8 @@ final class TextRenderer {
     }
 
     private func drawChapter(_ overlay: TextOverlay, local: Double) -> CIImage? {
-        let font = Self.font("AvenirNext-Bold", 46, fallback: .bold)
-        guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: 7),
+        let font = Self.font("AvenirNext-Bold", 54, fallback: .bold)
+        guard let image = image(overlay.text, attributes: Self.attributes(font: font, kern: 8),
                                 key: "C|\(overlay.text)") else { return nil }
         let q = FX.easeOut(local / 0.35)
         let exit = FX.easeIn(FX.clamp((local - (overlay.duration - 0.25)) / 0.25))

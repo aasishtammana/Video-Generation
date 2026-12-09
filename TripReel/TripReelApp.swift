@@ -11,7 +11,7 @@ struct TripReelApp: App {
                 .preferredColorScheme(.dark)
                 .task {
                     if AutoTest.isEnabled {
-                        await AutoTest.run()
+                        await AutoTest.run(model: model)
                     }
                 }
         }

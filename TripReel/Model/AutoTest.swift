@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Photos
 import UIKit
@@ -20,7 +21,7 @@ enum AutoTest {
     }
 
     @MainActor
-    static func run() async {
+    static func run(model: AppModel) async {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         var report: [String: Any] = [:]
         let recorder = Recorder(url: documents.appendingPathComponent("progress.txt"))
@@ -48,7 +49,15 @@ enum AutoTest {
         }
         note("photo access: \(status.rawValue)")
 
-        let assets = PhotoLibrary.fetchAssets(from: .distantPast, to: .distantFuture)
+        // The fake trip (ci/make_test_media.py) is 1-3 May 2026; this leaves out the
+        // simulator's own sample photos, as picking trip dates would on a phone.
+        var tripStart = DateComponents(calendar: Calendar.current, year: 2026, month: 4, day: 28).date ?? .distantPast
+        var tripEnd = DateComponents(calendar: Calendar.current, year: 2026, month: 5, day: 8).date ?? .distantFuture
+        if ProcessInfo.processInfo.environment["AUTOTEST_ALL_DATES"] != nil {
+            tripStart = .distantPast
+            tripEnd = .distantFuture
+        }
+        let assets = PhotoLibrary.fetchAssets(from: tripStart, to: tripEnd)
         note("assets: \(assets.count)")
         report["assets"] = assets.count
 
@@ -147,10 +156,85 @@ enum AutoTest {
             try? Data().write(to: documents.appendingPathComponent("\(style.rawValue).finished"))
         }
         flush()
+        let firstReel = styles.first { ($0["ok"] as? Bool) == true }
+            .flatMap { $0["style"] as? String }
+            .map { documents.appendingPathComponent("\($0).mp4") }
+        await snapshotScreens(model: model, items: evaluated, reel: firstReel, documents: documents)
         heartbeat.stop()
         try? Data("done".utf8).write(to: documents.appendingPathComponent("autotest.done"))
         note("done")
         exit(0)
+    }
+}
+
+extension AutoTest {
+    /// Puts the real app into each phase and saves a picture of every screen, so the
+    /// design can be checked from CI. The Review screen is also taken in one tall picture.
+    @MainActor
+    static func snapshotScreens(model: AppModel, items: [MediaItem], reel: URL?, documents: URL) async {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let window = scene.windows.first(where: { $0.isKeyWindow }) ?? scene.windows.first else {
+            trace("ui: no window")
+            return
+        }
+        func pause(_ seconds: Double) async {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        }
+        func capture(_ name: String, height: CGFloat? = nil) async {
+            await pause(2.0)
+            let original = window.frame
+            if let height {
+                window.frame = CGRect(x: 0, y: 0, width: original.width, height: height)
+                window.layoutIfNeeded()
+                await pause(2.0)
+            }
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try? image.jpegData(compressionQuality: 0.82)?.write(to: documents.appendingPathComponent("ui_\(name).jpg"))
+            if height != nil {
+                window.frame = original
+                window.layoutIfNeeded()
+            }
+            trace("ui: \(name)")
+        }
+
+        model.phase = .setup
+        await capture("1_setup")
+
+        model.settings.title = "Zion"
+        model.settings.subtitle = "May 2026"
+        model.progress = 0.62
+        model.progressText = "Looking at 32 of 52"
+        model.phase = .analyzing
+        await capture("2_analyzing")
+
+        model.items = items
+        model.included = Set(items.filter { $0.rejectReason == nil }.map { $0.id })
+        model.phase = .review
+        await capture("3_review")
+        await capture("3_review_full", height: 3000)
+
+        if let reel {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: reel))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 540, height: 960)
+            if let frame = try? await generator.image(at: CMTime(seconds: 2.5, preferredTimescale: 600)).image {
+                model.livePreview = UIImage(cgImage: frame)
+            }
+        }
+        model.progress = 0.41
+        model.progressText = "Rendering"
+        model.phase = .rendering
+        await capture("4_rendering")
+
+        if let reel {
+            model.outputURL = reel
+            model.phase = .finished
+            await capture("5_preview")
+        }
     }
 }
 

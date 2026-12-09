@@ -216,6 +216,14 @@ enum TransitionKind: Equatable {
         case .lightLeak: return 0.7
         }
     }
+
+    /// Same effect, ignoring a whip's direction.
+    func sameKind(as other: TransitionKind) -> Bool {
+        switch (self, other) {
+        case (.whip, .whip): return true
+        default: return self == other
+        }
+    }
 }
 
 enum MotionKind: Equatable {

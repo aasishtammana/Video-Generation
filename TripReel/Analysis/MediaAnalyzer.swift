@@ -287,10 +287,13 @@ enum ShotSelector {
             var duplicateOf: Int? = nil
             var compared = 0
             for j in kept.reversed() {
-                if items[i].date.timeIntervalSince(items[j].date) > 300 || compared >= 12 { break }
-                guard items[j].kind == items[i].kind else { continue }
+                let gap = items[i].date.timeIntervalSince(items[j].date)
+                if gap > 900 || compared >= 16 { break }
+                let sameKind = items[j].kind == items[i].kind
+                // Same kind: within 5 minutes. A photo and a video of the same view: within 15.
+                guard sameKind ? gap <= 300 : true else { continue }
                 compared += 1
-                if isSimilar(items[i], items[j]) {
+                if isSimilar(items[i], items[j], strict: !sameKind) {
                     duplicateOf = j
                     break
                 }
@@ -310,14 +313,15 @@ enum ShotSelector {
     }
 
     /// Vision feature prints when both shots have one, otherwise the luma fingerprints.
-    private static func isSimilar(_ a: MediaItem, _ b: MediaItem) -> Bool {
+    private static func isSimilar(_ a: MediaItem, _ b: MediaItem, strict: Bool) -> Bool {
+        let scale = strict ? 0.85 : 1.0
         if let print = a.featurePrint, let other = b.featurePrint {
             var distance: Float = 0
             if (try? print.computeDistance(&distance, to: other)) != nil {
-                return Double(distance) < threshold(for: print)
+                return Double(distance) < threshold(for: print) * scale
             }
         }
-        return ImageMetrics.signatureDistance(a.signature, b.signature) < 0.3
+        return ImageMetrics.signatureDistance(a.signature, b.signature) < 0.3 * scale
     }
 
     private static func threshold(for print: VNFeaturePrintObservation) -> Double {

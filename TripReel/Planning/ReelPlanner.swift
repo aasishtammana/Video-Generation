@@ -263,14 +263,30 @@ enum ReelPlanner {
                     case .story: transition = .zoomPunch
                     }
                 } else if newDay && chapters {
-                    transition = rng.unit() < 0.5 ? .flash : .whip(.left)
+                    // A new day gets a bold change: flash, whip or zoom punch, never the last one used.
+                    let options: [(TransitionKind, Double)] = [(.flash, 2), (.whip(.left), 2), (.zoomPunch, 1)]
+                    transition = rng.pick(options)
+                    var attempts = 0
+                    while transition.sameKind(as: lastTransition) && attempts < 4 {
+                        transition = rng.pick(options)
+                        attempts += 1
+                    }
                 } else {
                     transition = rng.pick(params.transitions)
                     var attempts = 0
-                    while transition != .cut && transition == lastTransition && attempts < 4 {
+                    while transition != .cut && transition.sameKind(as: lastTransition) && attempts < 4 {
                         transition = rng.pick(params.transitions)
                         attempts += 1
                     }
+                }
+                // Whips go whichever way the last one didn't.
+                if case .whip = transition {
+                    let directions: [(WhipDirection, Double)] = [(.left, 3), (.right, 3), (.up, 2), (.down, 1)]
+                    var direction = rng.pick(directions)
+                    if case .whip(let last) = lastTransition, last == direction {
+                        direction = direction == .left ? .right : .left
+                    }
+                    transition = .whip(direction)
                 }
                 // Too long for the shots around it? Fall back to something snappier.
                 let room = min(previous.duration, segment.duration) * 0.8
@@ -330,20 +346,35 @@ enum ReelPlanner {
         }
 
         if chapters {
-            let days = Array(Set(segments.dropFirst().map { calendar.startOfDay(for: $0.item.date) })).sorted()
+            // One label per run of shots from the same day, numbered from the trip's first
+            // day (a long gap between shots switches to dates). Runs too short to read are skipped.
+            let firstDay = segments.map { calendar.startOfDay(for: $0.item.date) }.min() ?? Date()
+            let lastDay = segments.map { calendar.startOfDay(for: $0.item.date) }.max() ?? Date()
+            let span = calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0
+            let dateFormat = DateFormatter()
+            dateFormat.setLocalizedDateFormatFromTemplate("MMM d")
             var shown = Set<Date>()
-            for i in 1..<segments.count where roles[i] == .main || roles[i] == .burst {
+            var i = 1
+            while i < segments.count {
                 let day = calendar.startOfDay(for: segments[i].item.date)
-                guard !shown.contains(day), let number = days.firstIndex(of: day) else { continue }
-                shown.insert(day)
-                var label = "DAY \(number + 1)"
-                if let place = placeNames[day], !place.isEmpty {
-                    label += "  ·  " + place.uppercased()
+                var j = i
+                while j + 1 < segments.count, calendar.startOfDay(for: segments[j + 1].item.date) == day {
+                    j += 1
                 }
-                let available = (i + 1 < segments.count ? segments[i + 1].end : segments[i].end) - segments[i].start
-                texts.append(TextOverlay(text: label, style: .chapter,
-                                         start: segments[i].start + 0.08,
-                                         duration: min(2.0, max(0.9, available - 0.1))))
+                let runStart = segments[i].start
+                let runLength = segments[j].end - runStart
+                if runLength >= 0.9 && !shown.contains(day) && roles[i] != .flicker {
+                    shown.insert(day)
+                    let number = (calendar.dateComponents([.day], from: firstDay, to: day).day ?? 0) + 1
+                    var label = span <= 21 ? "DAY \(number)" : dateFormat.string(from: day).uppercased()
+                    if let place = placeNames[day], !place.isEmpty {
+                        label += "  ·  " + place.uppercased()
+                    }
+                    texts.append(TextOverlay(text: label, style: .chapter,
+                                             start: runStart + 0.08,
+                                             duration: min(2.2, runLength - 0.15)))
+                }
+                i = j + 1
             }
         }
         return texts
@@ -506,8 +537,10 @@ enum ReelPlanner {
         var options: [(MotionKind, Double)] = [(.zoomIn, 3), (.zoomOut, 2)]
         let landscape = item.pixelSize.width > item.pixelSize.height * 1.1
         if landscape {
-            // Wide shots in a tall frame: glide across them.
-            let dx = item.focus.x < 0.5 ? -1.0 : 1.0
+            // Wide shots in a tall frame: glide across them, towards the subject when it's
+            // off to one side, otherwise either way.
+            let off = item.focus.x - 0.5
+            let dx = abs(off) > 0.12 ? (off < 0 ? -1.0 : 1.0) : (rng.unit() < 0.5 ? -1.0 : 1.0)
             options.append((.pan(dx: dx, dy: 0), 4))
         } else {
             options.append((.pan(dx: 0, dy: rng.unit() < 0.5 ? 1 : -1), 1))
