@@ -39,7 +39,10 @@ jobs:
           python3 -m pip install --break-system-packages --quiet pillow || python3 -m pip install --quiet pillow
 
       - name: Make test media
-        run: python3 ci/make_test_media.py "$RUNNER_TEMP/media"
+        run: |
+          python3 ci/make_test_media.py "$RUNNER_TEMP/media"
+          mkdir -p out/early
+          python3 ci/media_sheet.py "$RUNNER_TEMP/media" out/early/test_media.jpg || true
 
       - name: Boot simulator and load the trip
         run: |

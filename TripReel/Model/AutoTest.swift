@@ -66,6 +66,7 @@ enum AutoTest {
                 "date": ISO8601DateFormatter().string(from: item.date),
                 "score": (item.score * 1000).rounded() / 1000,
                 "sharpness": (item.sharpness * 100).rounded() / 100,
+                "detail": (item.detail * 100).rounded() / 100,
                 "brightness": (item.brightness * 100).rounded() / 100,
                 "aesthetics": item.aesthetics ?? -9,
                 "faces": item.faceCount,

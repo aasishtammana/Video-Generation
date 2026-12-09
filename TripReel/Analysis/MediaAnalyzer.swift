@@ -136,9 +136,11 @@ final class MediaAnalyzer: @unchecked Sendable {
 
         // A clip counts as blurry only if most of it is, so use the median frame.
         let sharpValues = samples.map { $0.metrics.sharpness }.sorted()
+        let detailValues = samples.map { $0.metrics.detail }.sorted()
         var metrics = samples[bestIndex].metrics
         item.signature = metrics.signature()
         metrics.sharpness = sharpValues[sharpValues.count / 2]
+        metrics.detail = detailValues[detailValues.count / 2]
         apply(metrics, to: &item)
         item.highlightTime = samples[bestIndex].time
         runVision(on: samples[bestIndex].image, item: &item)
@@ -148,6 +150,7 @@ final class MediaAnalyzer: @unchecked Sendable {
 
     private func apply(_ metrics: ImageMetrics, to item: inout MediaItem) {
         item.sharpness = metrics.sharpness
+        item.detail = metrics.detail
         item.brightness = metrics.brightness
         item.darkFraction = metrics.darkFraction
         item.brightFraction = metrics.brightFraction
@@ -230,7 +233,13 @@ enum ShotSelector {
         for i in items.indices {
             var item = items[i]
             let isVideo = item.kind == .video
-            let blurFloor = isVideo ? max(0.15, videoMedian * 0.2) : max(0.3, photoMedian * 0.22)
+            // Blurry = fine detail has gone soft (low detail ratio) and the shot is softer than
+            // the rest of the trip. Misty or minimal scenery keeps its detail ratio, so it stays.
+            // Video frames are softer by nature (compression), hence the lower bar.
+            let typical = isVideo ? videoMedian : photoMedian
+            let softDetail = isVideo ? 0.17 : 0.25
+            let isBlurry = (item.detail < softDetail && item.sharpness < typical * 0.6)
+                || item.sharpness < typical * 0.015
             if item.rejectReason == nil {
                 if item.analysisFailed {
                     item.rejectReason = "Couldn't load"
@@ -242,7 +251,7 @@ enum ShotSelector {
                     item.rejectReason = "Too dark"
                 } else if item.brightFraction > 0.6 {
                     item.rejectReason = "Overexposed"
-                } else if item.sharpness < blurFloor {
+                } else if isBlurry {
                     item.rejectReason = "Blurry"
                 }
             }

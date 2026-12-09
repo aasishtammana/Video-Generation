@@ -155,6 +155,7 @@ struct MediaItem: Identifiable {
 
     // Measurements
     var sharpness: Double = 0
+    var detail: Double = 0.5              // fine/coarse detail ratio, low = blurry
     var brightness: Double = 0.5
     var darkFraction: Double = 0
     var brightFraction: Double = 0
