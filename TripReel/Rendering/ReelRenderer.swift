@@ -23,6 +23,10 @@ final class ReelRenderer {
 
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let text = TextRenderer()
+    private lazy var frames = Frames(text: text)
+    /// Handwritten date for each shot (Photo Dump prints), by segment.
+    private var segmentNotes: [Int: String] = [:]
+    private var portalSkyCache: (segment: Int, t: Double, mask: CIImage?)? = nil
     private var photos: [Int: PhotoClip] = [:]
     private var videos: [Int: VideoClip] = [:]
     private var prepared: Set<Int> = []
@@ -34,6 +38,13 @@ final class ReelRenderer {
 
     init(plan: ReelPlan) {
         self.plan = plan
+        text.frame = plan.frame
+        for overlay in plan.texts {
+            guard case .note = overlay.style else { continue }
+            if let i = plan.segments.firstIndex(where: { overlay.start >= $0.start && overlay.start < $0.end }) {
+                segmentNotes[i] = overlay.text
+            }
+        }
     }
 
     func render(to url: URL, progress: @escaping (Double, CGImage?) -> Void) async throws {
@@ -224,6 +235,19 @@ final class ReelRenderer {
 
         let raw = frame
         frame = FX.applyLook(plan.look, to: frame, frame: frameIndex)
+        frame = frames.apply(plan.frame, to: frame, t: t, frameIndex: frameIndex, segmentIndex: k,
+                             shotDate: segments[k].item.date, shotTime: max(0, t - segments[k].start))
+        // Text Portal: the shot plays inside giant letters over a dark, blurred copy of itself.
+        if let portal = plan.texts.first(where: {
+            if case .title(.portal) = $0.style { return t >= $0.start && t < $0.start + $0.duration }
+            return false
+        }), let mask = text.portalMask(portal, local: t - portal.start) {
+            let dim = FX.colorMatrix(FX.gaussian(frame, sigma: 16), r: 0.3, g: 0.3, b: 0.3)
+            frame = frame.applyingFilter("CIBlendWithMask", parameters: [
+                "inputBackgroundImage": dim,
+                "inputMaskImage": mask,
+            ]).cropped(to: FX.canvas)
+        }
         placeSkylineTitle(at: t, raw: raw, frameIndex: frameIndex, owner: k)
         let layers = text.layers(plan.texts, at: t, beat: plan.beat, reelDuration: plan.duration)
         var behindText = layers.behind
@@ -349,11 +373,159 @@ final class ReelRenderer {
                 "inputTargetImage": to,
                 "inputTime": FX.easeInOut(p),
             ]).cropped(to: FX.canvas)
+
+        case .skyPortal:
+            return skyPortal(from: a, to: b, p: p, t: t)
+
+        case .zoomThrough:
+            // Fly into the middle of A while B grows out of it.
+            let e = FX.easeIn(p)
+            let outgoing = FX.scaled(shot(a, at: t), by: CGFloat(1 + 2.4 * e)).cropped(to: FX.canvas)
+            let grow = FX.easeOut(FX.clamp((p - 0.12) / 0.88))
+            let sB = CGFloat(0.28 + 0.72 * grow)
+            let incoming = FX.scaled(shot(b, at: t), by: sB)
+            let over = incoming.composited(over: outgoing).cropped(to: FX.canvas)
+            // Soft round edge around B while it's small, gone by the end.
+            let r = FX.width / 2 * sB
+            let full = CGFloat(FX.easeIn(FX.clamp((p - 0.55) / 0.45)))
+            let edge = CIFilter(name: "CIRadialGradient", parameters: [
+                "inputCenter": CIVector(x: FX.center.x, y: FX.center.y),
+                "inputRadius0": r * 0.7 + full * 2000,
+                "inputRadius1": r * 1.02 + full * 2400,
+                "inputColor0": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
+                "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 1),
+            ])?.outputImage?.cropped(to: FX.canvas)
+            let reveal = FX.clamp((p - 0.12) / 0.3)
+            var mixed = outgoing
+            if let edge {
+                let mask = FX.colorMatrix(edge, r: CGFloat(reveal), g: CGFloat(reveal), b: CGFloat(reveal))
+                mixed = over.applyingFilter("CIBlendWithMask", parameters: [
+                    "inputBackgroundImage": outgoing,
+                    "inputMaskImage": mask,
+                ]).cropped(to: FX.canvas)
+            }
+            return FX.zoomBlur(mixed, amount: 26 * sin(Double.pi * p))
+
+        case .lumaFade:
+            // B shows up in A's brightest parts first, then everywhere.
+            let from = shot(a, at: t)
+            let to = shot(b, at: t)
+            let k: CGFloat = 4
+            let th = CGFloat(1.4 * FX.easeInOut(p))
+            let bias = -k * (1 - th)
+            let luma = CIVector(x: 0.299 * k, y: 0.587 * k, z: 0.114 * k, w: 0)
+            let mask = FX.gaussian(from.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": luma, "inputGVector": luma, "inputBVector": luma,
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0),
+            ]).applyingFilter("CIColorClamp"), sigma: 6)
+            return to.applyingFilter("CIBlendWithMask", parameters: [
+                "inputBackgroundImage": from,
+                "inputMaskImage": mask,
+            ]).cropped(to: FX.canvas)
+
+        case .drop:
+            if plan.frame == .prints {
+                // The next print falls onto the pile, straightening as it lands.
+                let lower = printParts(a, at: t)
+                let upper = printParts(b, at: t)
+                let q = FX.easeOut(p / 0.85)
+                let background = lower.background.applyingFilter("CIDissolveTransition", parameters: [
+                    "inputTargetImage": upper.background,
+                    "inputTime": FX.easeInOut(p),
+                ])
+                let paper = FrameGeometry.printPaper
+                let falling = FX.translated(FX.turned(upper.print, by: CGFloat(1 - q) * 0.2,
+                                                      scale: CGFloat(1.35 - 0.35 * q),
+                                                      around: CGPoint(x: paper.midX, y: paper.midY)),
+                                            x: 0, y: CGFloat(1 - q) * 160)
+                return FX.opacity(falling, FX.clamp(p / 0.22))
+                    .composited(over: lower.print.composited(over: background)).cropped(to: FX.canvas)
+            }
+            let q = FX.easeOut(p)
+            let incoming = FX.scaled(shot(b, at: t), by: CGFloat(1.2 - 0.2 * q)).cropped(to: FX.canvas)
+            return FX.opacity(incoming, FX.clamp(p / 0.4)).composited(over: shot(a, at: t)).cropped(to: FX.canvas)
+        }
+    }
+
+    /// Sky Portal: the camera tilts up, A's land sinks out of frame (motion blurred) while the
+    /// next shot opens up in A's sky and takes over. Without a sky it becomes an upward whip.
+    private func skyPortal(from a: Int, to b: Int, p: Double, t: Double) -> CIImage {
+        let from = shot(a, at: t)
+        var skyMask: CIImage? = nil
+        if let cache = portalSkyCache, cache.segment == a, abs(cache.t - t) < 0.07 {
+            skyMask = cache.mask
+        } else {
+            if let sky = SkyMask.analyse(from, canvas: FX.canvas, context: context), sky.fraction > 0.05 {
+                skyMask = sky.image(canvas: FX.canvas)
+            }
+            if skyMask == nil, let cache = portalSkyCache, cache.segment == a { skyMask = cache.mask }
+            portalSkyCache = (a, t, skyMask)
+        }
+        guard let sky = skyMask else {
+            return transition(.whip(.up), from: a, to: b, p: p, t: t)
+        }
+        // B travels down with the same camera move, settling as the land leaves.
+        let settle = CGFloat(1 - FX.easeOut(p))
+        let to = FX.translated(FX.scaled(shot(b, at: t), by: 1 + 0.12 * settle), x: 0, y: FX.height * 0.055 * settle)
+            .composited(over: FX.black()).cropped(to: FX.canvas)
+        let q1 = CGFloat(min(1, 1.2 * FX.easeInOut(p / 0.45)))
+        let reveal = FX.colorMatrix(sky, r: q1, g: q1, b: q1)
+        var behind = to.applyingFilter("CIBlendWithMask", parameters: [
+            "inputBackgroundImage": from,
+            "inputMaskImage": reveal,
+        ]).cropped(to: FX.canvas)
+        behind = behind.applyingFilter("CIDissolveTransition", parameters: [
+            "inputTargetImage": to,
+            "inputTime": FX.easeInOut((p - 0.25) / 0.4),
+        ]).cropped(to: FX.canvas)
+        // A's land drops away, faster and faster.
+        let x = FX.clamp(p / 0.95)
+        let drop = CGFloat(x * x * x) * FX.height * 1.05
+        let speed = 3 * x * x * Double(FX.height) * 1.05 / (0.95 * 0.75 * 30)
+        let landMask = sky.applyingFilter("CIColorInvert")
+        var land = from.applyingFilter("CIBlendWithMask", parameters: [
+            "inputBackgroundImage": CIImage.empty(),
+            "inputMaskImage": landMask,
+        ]).cropped(to: FX.canvas)
+        land = FX.translated(land, x: 0, y: -drop)
+        if speed > 2 {
+            land = land.clampedToExtent().applyingFilter("CIMotionBlur", parameters: [
+                "inputRadius": min(120, speed * 0.35),
+                "inputAngle": Double.pi / 2,
+            ]).cropped(to: FX.canvas.offsetBy(dx: 0, dy: -drop))
+        }
+        return land.composited(over: behind).cropped(to: FX.canvas)
+    }
+
+    /// Photo Dump: a shot's print and its blurred background.
+    private func printParts(_ i: Int, at t: Double) -> (background: CIImage, print: CIImage) {
+        frames.printParts(baseShot(i, at: t), segmentIndex: i, note: segmentNotes[i])
+    }
+
+    /// One shot with its per-shot frame (prints, split screen) and the mono opening.
+    private func shot(_ i: Int, at t: Double) -> CIImage {
+        switch plan.frame {
+        case .prints:
+            let parts = printParts(i, at: t)
+            return parts.print.composited(over: parts.background).cropped(to: FX.canvas)
+        case .split:
+            return frames.split(baseShot(i, at: t), local: t - plan.segments[i].start, segmentIndex: i)
+        default:
+            return baseShot(i, at: t)
         }
     }
 
     /// One shot, placed and moving, at time `t` (may be slightly outside its slot during transitions).
-    private func shot(_ i: Int, at t: Double) -> CIImage {
+    private func baseShot(_ i: Int, at t: Double) -> CIImage {
+        let picture = placedShot(i, at: t)
+        guard i == 0 && plan.monoHook else { return picture }
+        return picture.applyingFilter("CIColorControls", parameters: [
+            "inputSaturation": 0.0, "inputContrast": 1.12, "inputBrightness": 0.0,
+        ])
+    }
+
+    private func placedShot(_ i: Int, at t: Double) -> CIImage {
         let segment = plan.segments[i]
         let u = t - segment.start
         let x = u / max(segment.duration, 0.01)

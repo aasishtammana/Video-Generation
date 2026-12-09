@@ -36,18 +36,24 @@ enum ReelPlanner {
         let hook = pool.remove(at: chosenOpening ?? pickHook(pool, style: style))
 
         let entries: [Entry]
-        switch style {
+        switch style.rhythm {
         case .cinematic:
             entries = planCinematic(hook: hook, pool: pool, length: length, beat: beat)
         case .flash:
             entries = planFlash(hook: hook, pool: pool, length: length, beat: beat)
         case .beat:
-            entries = planBeat(hook: hook, pool: pool, length: length, beat: beat)
+            entries = planBeat(hook: hook, pool: pool, length: length, beat: beat,
+                               hookBeats: style.hookBeats ?? 8, shotBeats: style.shotBeats)
+        case .drop:
+            entries = planBeat(hook: hook, pool: pool, length: length, beat: beat,
+                               hookBeats: style.hookBeats ?? 5, shotBeats: style.shotBeats)
+        case .countdown:
+            entries = planCountdown(hook: hook, pool: pool, length: length, beat: beat)
         case .story:
             entries = planFlowing(hook: hook, pool: pool, length: length, beat: beat,
                                   photoBeats: [3, 3, 4], videoBeats: [4, 4, 5], hookBeats: 6, outroBeats: 4,
                                   burstChance: 0.3, rng: &rng)
-        case .chill:
+        case .dreamy:
             entries = planFlowing(hook: hook, pool: pool, length: length, beat: beat,
                                   photoBeats: [3, 4, 4], videoBeats: [4, 5], hookBeats: 6, outroBeats: 5,
                                   burstChance: 0, rng: &rng)
@@ -130,24 +136,44 @@ enum ReelPlanner {
         return entries
     }
 
-    /// Hook, then a cut on every beat, then a closing shot.
-    private static func planBeat(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double) -> [Entry] {
-        let hookBeats = 8.0
-        let outroBeats = 4.0
+    /// Hook, then a cut on every beat (or every `shotBeats` beats), then a closing shot.
+    private static func planBeat(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double,
+                                 hookBeats: Double, shotBeats: Double) -> [Entry] {
+        let outroBeats = max(4.0, shotBeats)
         let available = max(0, (length / beat) - hookBeats - outroBeats)
-        var picks = choose(from: pool, count: Int(available) + 1) { $0.score }
+        var picks = choose(from: pool, count: Int(available / shotBeats) + 1) { $0.score }
         picks.sort { $0.date < $1.date }
 
         var entries = [Entry(item: hook, beats: hookBeats, role: .hook)]
         guard let closing = closingShot(&picks) else { return entries }
         // Not enough shots for one per beat: hold each for two.
-        let perShot: Double = picks.isEmpty ? 1 : (Double(picks.count) >= available ? 1 : 2)
+        let perShot: Double = picks.isEmpty ? shotBeats
+            : (Double(picks.count) * shotBeats >= available ? shotBeats : shotBeats * 2)
         var used = 0.0
         for item in picks where used + perShot <= available + 0.01 {
             entries.append(Entry(item: item, beats: perShot, role: perShot == 1 ? .burst : .main))
             used += perShot
         }
         entries.append(Entry(item: closing, beats: outroBeats + max(0, available - used), role: .outro))
+        return entries
+    }
+
+    /// Top 5: the opening title, then the best few places (one shot each, a bar long), counting
+    /// down to the best one, which closes the reel.
+    private static func planCountdown(hook: MediaItem, pool: [MediaItem], length: Double, beat: Double) -> [Entry] {
+        let hookBeats = 4.0
+        let available = max(0, length / beat - hookBeats)
+        let count = max(1, min(5, Int(available / 4)))
+        // One shot per place: the best shot of different days (or stretches of the trip).
+        var picks = choose(from: pool, count: count) { $0.score + ($0.kind == .video ? 0.1 : 0) }
+        // Count down: weakest first, the best last.
+        picks.sort { $0.score < $1.score }
+        var entries = [Entry(item: hook, beats: hookBeats, role: .hook)]
+        let each = picks.isEmpty ? available : (available / Double(picks.count)).rounded(.down)
+        for (i, item) in picks.enumerated() {
+            entries.append(Entry(item: item, beats: max(2, each), role: i == picks.count - 1 ? .outro : .main))
+        }
+        if picks.isEmpty { entries[0].beats = max(hookBeats, (length / beat).rounded()) }
         return entries
     }
 
@@ -246,23 +272,15 @@ enum ReelPlanner {
                 } else if previousRole == .flicker {
                     transition = .flash
                 } else if role == .outro {
-                    switch style {
-                    case .cinematic, .chill: transition = .dissolve
-                    case .flash, .beat: transition = .zoomPunch
-                    case .story: transition = .whip(.up)
-                    }
+                    transition = style.outroTransition
                 } else if role == .burst && previousRole == .burst {
                     // Mostly hard cuts on the beat; every fourth one gets a flourish (Beat style).
                     mainIndex += 1
-                    transition = (style == .beat && mainIndex % 4 == 0) ? rng.pick(params.transitions) : .cut
+                    let flourish = (style.rhythm == .beat || style.rhythm == .drop) && mainIndex % 4 == 0
+                    transition = flourish ? rng.pick(params.transitions) : .cut
+                    if params.transitions.count == 1 { transition = params.transitions[0].0 }
                 } else if previousRole == .hook {
-                    switch style {
-                    case .cinematic: transition = .lightLeak
-                    case .chill: transition = .dissolve
-                    case .beat: transition = .zoomPunch
-                    case .flash: transition = .cut
-                    case .story: transition = .zoomPunch
-                    }
+                    transition = style.hookTransition
                 } else if newDay && chapters {
                     // A new day gets a bold change: flash, whip or zoom punch, never the last one used.
                     let options: [(TransitionKind, Double)] = [(.flash, 2), (.whip(.left), 2), (.zoomPunch, 1)]
@@ -292,7 +310,7 @@ enum ReelPlanner {
                 // Too long for the shots around it? Fall back to something snappier.
                 let room = min(previous.duration, segment.duration) * 0.8
                 if transition.duration > room {
-                    transition = room >= TransitionKind.glitch.duration && style != .chill ? .glitch : .cut
+                    transition = room >= TransitionKind.glitch.duration && style.rhythm != .dreamy ? .glitch : .cut
                 }
                 segment.transitionIn = transition
                 if transition != .cut { lastTransition = transition }
@@ -303,7 +321,8 @@ enum ReelPlanner {
         let texts = makeTexts(segments: segments, roles: roles, settings: settings, params: params,
                               placeNames: placeNames, chapters: chapters)
         return ReelPlan(segments: segments, texts: texts, duration: cursor, beat: beat,
-                        look: settings.look, beatBumps: params.beatBumps, titleLook: params.titleLook)
+                        look: settings.look, beatBumps: params.beatBumps, titleLook: params.titleLook,
+                        frame: settings.style.frame, monoHook: settings.style.monoHook)
     }
 
     private static func makeTexts(segments: [Segment], roles: [Role], settings: ReelSettings, params: StyleParams,
@@ -314,8 +333,11 @@ enum ReelPlanner {
         let title = settings.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let subtitle = settings.subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
 
+        let style = settings.style
+        let reelEnd = segments.last?.end ?? hook.end
+
         // When the title appears, and how long it stays.
-        let titleStart: Double
+        var titleStart: Double
         var titleEnd = hook.end - 0.05
         switch params.titleLook {
         case .reveal:
@@ -326,16 +348,36 @@ enum ReelPlanner {
         case .type: titleStart = 0.2
         case .rise: titleStart = 0.15
         case .elegant: titleStart = 0.5
+        case .wide: titleStart = 0.35
+        case .script: titleStart = 0.25
+        case .vcr: titleStart = 0.1
+        case .portal:
+            // The letters fill the screen straight away; the fly-through ends the opening shot.
+            titleStart = 0
+            titleEnd = hook.end - 0.02
+        case .statement:
+            // Stays on screen, behind you, the whole reel.
+            titleStart = 0.3
+            titleEnd = reelEnd
+        case .none: titleStart = 0
         }
         let titleDuration = max(0.8, titleEnd - titleStart)
 
-        if !title.isEmpty {
-            let text = params.titleLook == .elegant ? title.capitalized : title.uppercased()
+        if !title.isEmpty && params.titleLook != .none {
+            var text: String
+            switch params.titleLook {
+            case .elegant, .script: text = title.capitalized
+            case .statement:
+                // Small italic line (the subtitle) over the big one (the title).
+                text = (subtitle.isEmpty ? "no signal," : subtitle) + "\n" + title.uppercased()
+            default: text = title.uppercased()
+            }
             texts.append(TextOverlay(text: text, style: .title(params.titleLook),
                                      start: titleStart, duration: titleDuration,
                                      behindSubject: params.titleOccludes))
         }
-        if !subtitle.isEmpty {
+        if !subtitle.isEmpty && params.titleLook != .statement && params.titleLook != .portal
+            && params.titleLook != .none {
             if params.titleLook == .reveal && !title.isEmpty {
                 // Marked as behind the subject so that, when the title rises from behind a
                 // skyline, the tag does too (otherwise it is drawn in front as usual).
@@ -343,9 +385,41 @@ enum ReelPlanner {
                                          start: titleStart + 0.35, duration: titleDuration - 0.35,
                                          behindSubject: params.titleOccludes))
             } else {
-                let text = params.titleLook == .elegant ? subtitle : subtitle.uppercased()
+                let text = params.titleLook == .elegant || params.titleLook == .script ? subtitle : subtitle.uppercased()
                 texts.append(TextOverlay(text: text, style: .subtitle,
                                          start: titleStart + 0.35, duration: titleDuration - 0.35))
+            }
+        }
+
+        // Style captions.
+        switch style.caption {
+        case .none:
+            break
+        case .pov:
+            var line = settings.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty {
+                line = title.isEmpty ? "POV: you finally booked the trip" : "POV: you finally made it to \(title.capitalized)"
+            } else if !line.lowercased().hasPrefix("pov") {
+                line = "POV: " + line
+            }
+            texts.append(TextOverlay(text: line, style: .pov, start: 0.12, duration: max(0.8, hook.duration - 0.14)))
+        case .countdown:
+            let dateFormat = DateFormatter()
+            dateFormat.setLocalizedDateFormatFromTemplate("MMM d")
+            let places = segments.dropFirst()
+            for (i, segment) in places.enumerated() {
+                let number = places.count - i
+                let day = calendar.startOfDay(for: segment.item.date)
+                let place = placeNames[day].flatMap { $0.isEmpty ? nil : $0 } ?? dateFormat.string(from: segment.item.date)
+                texts.append(TextOverlay(text: "\(number)|\(place.uppercased())", style: .countdown,
+                                         start: segment.start + 0.08, duration: max(0.5, segment.duration - 0.16)))
+            }
+        case .dates:
+            let dateFormat = DateFormatter()
+            dateFormat.setLocalizedDateFormatFromTemplate("MMM d, yyyy")
+            for segment in segments where segment.duration >= 0.6 {
+                texts.append(TextOverlay(text: dateFormat.string(from: segment.item.date), style: .note,
+                                         start: segment.start + 0.12, duration: max(0.4, segment.duration - 0.14)))
             }
         }
 
@@ -394,8 +468,8 @@ enum ReelPlanner {
             best = i
         }
         // Prefer a strong video for the hook: movement grabs attention. Cinematic wants one badly.
-        let margin = style == .cinematic ? 0.25 : 0.08
-        let minimumLength = style == .cinematic ? 3.5 : 2.5
+        let margin = style.rhythm == .cinematic ? 0.25 : 0.08
+        let minimumLength = style.rhythm == .cinematic ? 3.5 : 2.5
         if let video = items.indices.filter({ items[$0].kind == .video && items[$0].duration >= minimumLength })
             .max(by: { items[$0].score < items[$1].score }),
            items[video].score > items[best].score - margin {
@@ -550,7 +624,7 @@ enum ReelPlanner {
             options.append((.pan(dx: 0, dy: rng.unit() < 0.5 ? 1 : -1), 1))
         }
         if parallaxEligible(item) && segment.duration >= 1.2 {
-            options.append((.parallax, style == .cinematic || style == .chill ? 5 : 3))
+            options.append((.parallax, style.rhythm == .cinematic || style.rhythm == .dreamy ? 5 : 3))
         }
         return rng.pick(options)
     }
@@ -561,13 +635,8 @@ enum ReelPlanner {
         let d = segment.duration
         var speed: SpeedCurve = .constant(1)
         if role != .flicker && d >= 1.4 && rng.unit() < params.rampChance {
-            switch style {
-            case .cinematic, .chill:
-                // Slow-motion ends with a rush through the middle.
-                speed = .ramp(base: 0.55, peak: 1.9)
-            default:
-                speed = .ramp(base: 0.85, peak: 2.6)
-            }
+            // Slow-motion ends with a rush through the middle, or a fast punch.
+            speed = style.slowRamps ? .ramp(base: 0.55, peak: 1.9) : .ramp(base: 0.85, peak: 2.6)
         }
         var needed = speed.sourceOffset(u: d, duration: d) + 0.3
         if needed > clipLength {

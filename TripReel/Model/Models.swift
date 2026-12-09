@@ -6,98 +6,114 @@ import CoreGraphics
 
 // MARK: - User-facing options
 
-/// Edit styles, each modelled on a kind of travel reel that is trending on Instagram.
-enum ReelStyle: String, CaseIterable, Identifiable {
-    /// One or two long, slow shots, speed ramps and a huge place-name reveal behind you.
+/// How a style paces the edit (the planner's structure).
+enum Rhythm: String {
+    /// A long hook under a giant title, then unhurried shots.
     case cinematic
-    /// A hook, then a flicker of dozens of shots (3 frames each), then a calm landing.
+    /// A hook, then a flicker of 3-frame shots, then a calm landing.
     case flash
     /// A hook, then one cut on every beat.
     case beat
-    /// Day-by-day road-trip story with chapter labels and a mix of transitions.
+    /// A very short hook, then quick cuts on every beat (POV and hype reels).
+    case drop
+    /// Day by day, photos shorter than videos, the odd burst of quick cuts.
     case story
-    /// Soft, slow and dreamy, with dissolves and an elegant title.
-    case chill
+    /// Slow and flowing.
+    case dreamy
+    /// A few places, each held for a bar with its number (Top 5).
+    case countdown
+}
 
-    var id: String { rawValue }
+/// What is drawn around the shots.
+enum FrameKind: String {
+    case none
+    /// Black bars top and bottom.
+    case letterbox
+    /// REC dot, timestamp, battery, tape noise.
+    case camcorder
+    /// 35 mm film strip with sprocket holes and edge print.
+    case filmRoll
+    /// Every shot is a print dropped onto a blurred copy of itself.
+    case prints
+    /// Shots in a window on a cream page, with a small caption under them.
+    case journal
+    /// Each shot fills three stacked panels (wide, mid, close) that slide in one by one.
+    case split
+}
 
-    var title: String {
-        switch self {
-        case .cinematic: return "Cinematic"
-        case .flash: return "Flash"
-        case .beat: return "Beat Sync"
-        case .story: return "Story"
-        case .chill: return "Dreamy"
-        }
-    }
+/// Extra captions a style adds to the shots.
+enum CaptionKind: String {
+    case none
+    /// "POV: ..." in a white box over the opening shot.
+    case pov
+    /// A big number and the place on every shot, counting down.
+    case countdown
+    /// The date of each shot, handwritten on the print or the page.
+    case dates
+}
 
-    var blurb: String {
-        switch self {
-        case .cinematic: return "Long shots, speed ramps, giant title behind you"
-        case .flash: return "Hook, then a flicker of every shot"
-        case .beat: return "A cut on every beat"
-        case .story: return "Day by day, with place labels"
-        case .chill: return "Slow, soft and dreamy"
-        }
-    }
+/// An edit style: a recipe of rhythm, opening title, transitions, frame, colour and captions,
+/// each modelled on a kind of travel reel that does well on Instagram. The catalogue is in
+/// StyleCatalog.swift.
+struct ReelStyle: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var blurb: String
+    var icon: String
+    var rhythm: Rhythm
+    var bpm: Double
+    var titleLook: TitleLook
+    /// The subject of the opening shot stands in front of the title.
+    var titleOccludes: Bool = false
+    /// Transitions between ordinary shots, with weights.
+    var transitions: [(TransitionKind, Double)] = [(.cut, 1)]
+    /// From the opening shot into the next one.
+    var hookTransition: TransitionKind = .cut
+    /// Into the closing shot.
+    var outroTransition: TransitionKind = .dissolve
+    /// Chance a video gets a speed ramp.
+    var rampChance: Double = 0.3
+    /// Slow motion with a rush in the middle (true) or a fast punch (false).
+    var slowRamps: Bool = false
+    /// A zoom kick on every beat.
+    var beatBumps: Bool = false
+    /// The colour look the style starts with (the user can change it).
+    var look: Look = .natural
+    var frame: FrameKind = .none
+    var caption: CaptionKind = .none
+    /// The opening shot is black and white; colour arrives with the first cut.
+    var monoHook: Bool = false
+    /// Beat and drop rhythms: beats per shot after the opening.
+    var shotBeats: Double = 1
+    /// Beats the opening shot lasts (nil = the rhythm's default).
+    var hookBeats: Double? = nil
+    var suggestedLength: Int = 15
+    var suggestsDayLabels: Bool = false
 
-    var icon: String {
-        switch self {
-        case .cinematic: return "mountain.2.fill"
-        case .flash: return "bolt.fill"
-        case .beat: return "metronome.fill"
-        case .story: return "map.fill"
-        case .chill: return "cloud.sun.fill"
-        }
-    }
+    static func == (a: ReelStyle, b: ReelStyle) -> Bool { a.id == b.id }
 
-    /// Length that suits the style best (seconds).
-    var suggestedLength: Int {
-        switch self {
-        case .cinematic: return 10
-        case .flash: return 15
-        case .beat: return 15
-        case .story: return 30
-        case .chill: return 20
-        }
-    }
-
-    var suggestsDayLabels: Bool { self == .story }
+    static var allCases: [ReelStyle] { all }
 
     var params: StyleParams {
-        switch self {
-        case .cinematic:
-            return StyleParams(bpm: 80, titleLook: .reveal, titleOccludes: true,
-                               transitions: [(.dissolve, 3), (.lightLeak, 2), (.cut, 1)],
-                               rampChance: 0.8, beatBumps: false)
-        case .flash:
-            return StyleParams(bpm: 120, titleLook: .punch, titleOccludes: true,
-                               transitions: [(.cut, 3), (.zoomPunch, 2), (.whip(.left), 1), (.flash, 1), (.flip, 1)],
-                               rampChance: 0.4, beatBumps: true)
-        case .beat:
-            return StyleParams(bpm: 128, titleLook: .type, titleOccludes: false,
-                               transitions: [(.cut, 6), (.zoomPunch, 2), (.whip(.left), 1), (.whip(.up), 1),
-                                             (.flip, 1), (.glitch, 1), (.flash, 1)],
-                               rampChance: 0.3, beatBumps: true)
-        case .story:
-            return StyleParams(bpm: 120, titleLook: .rise, titleOccludes: true,
-                               transitions: [(.cut, 3), (.zoomPunch, 2), (.whip(.left), 2), (.whip(.up), 1),
-                                             (.flip, 1), (.spin, 1), (.flash, 1), (.lightLeak, 1)],
-                               rampChance: 0.45, beatBumps: false)
-        case .chill:
-            return StyleParams(bpm: 90, titleLook: .elegant, titleOccludes: false,
-                               transitions: [(.dissolve, 4), (.lightLeak, 2), (.cut, 1)],
-                               rampChance: 0.3, beatBumps: false)
-        }
+        StyleParams(bpm: bpm, titleLook: titleLook, titleOccludes: titleOccludes, transitions: transitions,
+                    rampChance: rampChance, beatBumps: beatBumps)
     }
+
+    var beat: Double { 60.0 / bpm }
 }
 
 enum TitleLook: Equatable {
-    case reveal     // huge condensed letters dissolving in (Cinematic)
+    case reveal     // huge condensed letters; rises from behind the skyline when there is one (Cinematic)
     case punch      // big word slamming in (Flash)
     case type       // typewriter letters with an underline (Beat)
     case rise       // letters rising one by one (Story)
     case elegant    // airy serif fading in with widening spacing (Dreamy)
+    case wide       // thin capitals with very wide spacing, closing in slowly (Epic)
+    case script     // handwritten, written on stroke by stroke (Photo Dump, Journal)
+    case vcr        // camcorder on-screen text (Camcorder)
+    case portal     // giant letters filled with the shot, then the camera flies in (Text Portal)
+    case statement  // small italic line over a big bold one, behind you for the whole reel (Good Vibes)
+    case none       // no title (the caption carries it, as in POV)
 }
 
 struct StyleParams {
@@ -112,15 +128,19 @@ struct StyleParams {
 }
 
 enum Look: String, CaseIterable, Identifiable {
-    case natural, warm, film, mono
+    case natural, vivid, warm, tealOrange, film, faded, moody, mono
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .natural: return "Natural"
+        case .vivid: return "Vivid"
         case .warm: return "Golden"
+        case .tealOrange: return "Teal & Orange"
         case .film: return "Film"
+        case .faded: return "Vintage"
+        case .moody: return "Moody"
         case .mono: return "B&W"
         }
     }
@@ -135,6 +155,8 @@ struct ReelSettings {
     var title: String = ""
     var subtitle: String = ""
     var showDayLabels: Bool = false
+    /// The POV caption (empty = written from the title).
+    var caption: String = ""
     var seed: UInt64 = 1
     /// The shot the user chose to open the reel with (nil = pick automatically).
     var openingID: String? = nil
@@ -203,6 +225,10 @@ enum TransitionKind: Equatable {
     case dissolve
     case flip        // the "upside-down" roll
     case lightLeak   // warm light washes across while dissolving
+    case skyPortal   // the next shot opens up in the sky while the land drops away
+    case zoomThrough // zoom into the middle of the shot and out of the next one
+    case lumaFade    // the next shot appears in the brightest parts first
+    case drop        // the next print drops onto the pile (Photo Dump)
 
     /// Total length of the transition, centred on the cut.
     var duration: Double {
@@ -216,6 +242,10 @@ enum TransitionKind: Equatable {
         case .dissolve: return 0.55
         case .flip: return 0.42
         case .lightLeak: return 0.7
+        case .skyPortal: return 0.75
+        case .zoomThrough: return 0.5
+        case .lumaFade: return 0.6
+        case .drop: return 0.36
         }
     }
 
@@ -287,6 +317,9 @@ enum TextStyle: Equatable {
     case subtitle           // small line under the title
     case tag                // small vertical text at the end of a Cinematic title ("13,123 FT")
     case chapter            // "DAY 2 · KYOTO" label
+    case pov                // "POV: ..." in a white box
+    case countdown          // "5" and the place ("5|KYOTO")
+    case note               // a handwritten date on the print or page
 }
 
 struct TextOverlay {
@@ -307,6 +340,10 @@ struct ReelPlan {
     var beatBumps: Bool
     /// Title placement: the Cinematic title sits high, in the sky.
     var titleLook: TitleLook = .rise
+    /// Drawn around the shots.
+    var frame: FrameKind = .none
+    /// The opening shot is black and white.
+    var monoHook: Bool = false
 }
 
 // MARK: - Seeded randomness so "Remix" gives a different but repeatable cut

@@ -102,24 +102,24 @@ enum AutoTest {
         let only = ProcessInfo.processInfo.environment["SIMCTL_CHILD_AUTOTEST_STYLES"]
             ?? ProcessInfo.processInfo.environment["AUTOTEST_STYLES"]
         let wanted = only.map { Set($0.split(separator: ",").map(String.init)) }
-        for style in ReelStyle.allCases where wanted?.contains(style.rawValue) ?? true {
+        for style in ReelStyle.all where wanted?.contains(style.id) ?? true {
             var settings = ReelSettings()
             settings.style = style
             settings.lengthSeconds = min(style.suggestedLength, 15)
             settings.showDayLabels = style.suggestsDayLabels
             settings.title = "Zion"
-            settings.subtitle = style == .cinematic ? "8,726 FT" : "May 2026"
-            settings.look = style == .chill ? .film : (style == .cinematic ? .warm : .natural)
+            settings.subtitle = style.id == "cinematic" ? "8,726 FT" : (style.id == "goodvibes" ? "no signal," : "May 2026")
+            settings.look = style.look
             let places = Dictionary(grouping: kept) { Calendar.current.startOfDay(for: $0.date) }
                 .mapValues { _ in "Utah" }
             guard let plan = ReelPlanner.plan(items: kept, settings: settings, placeNames: places) else {
-                note("\(style.rawValue): no plan")
+                note("\(style.id): no plan")
                 continue
             }
-            let url = documents.appendingPathComponent("\(style.rawValue).mp4")
+            let url = documents.appendingPathComponent("\(style.id).mp4")
             let renderStart = Date()
             var entry: [String: Any] = [
-                "style": style.rawValue,
+                "style": style.id,
                 "duration": plan.duration,
                 "segments": plan.segments.map { segment -> String in
                     let kind = segment.item.kind == .video ? "V" : "P"
@@ -130,7 +130,7 @@ enum AutoTest {
                 "texts": plan.texts.map { "\($0.style) \($0.text) @\(String(format: "%.2f", $0.start))+\(String(format: "%.2f", $0.duration)) behind=\($0.behindSubject)" },
             ]
             do {
-                note("\(style.rawValue): rendering \(plan.segments.count) shots, \(String(format: "%.1f", plan.duration)) s")
+                note("\(style.id): rendering \(plan.segments.count) shots, \(String(format: "%.1f", plan.duration)) s")
                 var lastLogged = -1
                 let renderer = ReelRenderer(plan: plan)
                 defer {
@@ -140,20 +140,20 @@ enum AutoTest {
                     let percent = Int(value * 10)
                     if percent != lastLogged {
                         lastLogged = percent
-                        recorder.note("\(style.rawValue): \(percent * 10)%")
+                        recorder.note("\(style.id): \(percent * 10)%")
                     }
                 }
                 entry["renderSeconds"] = Date().timeIntervalSince(renderStart)
                 entry["ok"] = true
-                note("\(style.rawValue): rendered \(String(format: "%.1f", plan.duration)) s in \(String(format: "%.1f", Date().timeIntervalSince(renderStart))) s")
+                note("\(style.id): rendered \(String(format: "%.1f", plan.duration)) s in \(String(format: "%.1f", Date().timeIntervalSince(renderStart))) s")
             } catch {
                 entry["ok"] = false
                 entry["error"] = error.localizedDescription
-                note("\(style.rawValue): FAILED \(error.localizedDescription)")
+                note("\(style.id): FAILED \(error.localizedDescription)")
             }
             styles.append(entry)
             flush()
-            try? Data().write(to: documents.appendingPathComponent("\(style.rawValue).finished"))
+            try? Data().write(to: documents.appendingPathComponent("\(style.id).finished"))
         }
         flush()
         let firstReel = styles.first { ($0["ok"] as? Bool) == true }

@@ -82,6 +82,15 @@ enum FX {
         return image.clampedToExtent().transformed(by: t).cropped(to: canvas)
     }
 
+    /// Rotates and scales a layer (transparent outside it) about `p`.
+    static func turned(_ image: CIImage, by angle: CGFloat, scale s: CGFloat = 1, around p: CGPoint) -> CIImage {
+        let t = CGAffineTransform(translationX: -p.x, y: -p.y)
+            .concatenating(CGAffineTransform(rotationAngle: angle))
+            .concatenating(CGAffineTransform(scaleX: s, y: s))
+            .concatenating(CGAffineTransform(translationX: p.x, y: p.y))
+        return image.transformed(by: t)
+    }
+
     static func translated(_ image: CIImage, x: CGFloat, y: CGFloat) -> CIImage {
         image.transformed(by: CGAffineTransform(translationX: x, y: y))
     }
@@ -219,6 +228,33 @@ enum FX {
                 "inputContrast": 1.12, "inputSaturation": 0.0, "inputBrightness": 0.0,
             ])
             out = grain(out, frame: frame, strength: 0.035)
+        case .vivid:
+            out = out.applyingFilter("CIVibrance", parameters: ["inputAmount": 0.55])
+            out = out.applyingFilter("CIColorControls", parameters: [
+                "inputContrast": 1.09, "inputSaturation": 1.12, "inputBrightness": 0.0,
+            ])
+        case .tealOrange:
+            // Shadows towards teal, highlights towards orange (per-channel curves).
+            out = out.applyingFilter("CIColorPolynomial", parameters: [
+                "inputRedCoefficients": CIVector(x: -0.01, y: 0.95, z: 0.12, w: -0.04),
+                "inputGreenCoefficients": CIVector(x: 0.012, y: 0.99, z: 0.0, w: -0.01),
+                "inputBlueCoefficients": CIVector(x: 0.04, y: 1.02, z: -0.12, w: 0.0),
+                "inputAlphaCoefficients": CIVector(x: 0, y: 1, z: 0, w: 0),
+            ])
+            out = out.applyingFilter("CIColorControls", parameters: [
+                "inputContrast": 1.1, "inputSaturation": 1.08, "inputBrightness": -0.01,
+            ])
+        case .faded:
+            out = out.applyingFilter("CIColorControls", parameters: [
+                "inputContrast": 0.9, "inputSaturation": 0.78, "inputBrightness": 0.0,
+            ])
+            out = colorMatrix(out, r: 0.97, g: 0.94, b: 0.86, lift: 0.06)
+            out = grain(out, frame: frame, strength: 0.045)
+        case .moody:
+            out = out.applyingFilter("CIColorControls", parameters: [
+                "inputContrast": 1.14, "inputSaturation": 0.72, "inputBrightness": -0.03,
+            ])
+            out = colorMatrix(out, r: 0.95, g: 0.99, b: 1.04, lift: 0.0)
         }
         out = out.applyingFilter("CIVignetteEffect", parameters: [
             "inputCenter": CIVector(x: center.x, y: center.y),

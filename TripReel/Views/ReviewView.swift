@@ -138,8 +138,8 @@ struct ReviewView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionLabel(text: "Style")
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    ForEach(ReelStyle.allCases) { style in
+                LazyHGrid(rows: [GridItem(.fixed(200), spacing: 14), GridItem(.fixed(200))], spacing: 10) {
+                    ForEach(ReelStyle.all) { style in
                         StyleCard(style: style, image: heroImage,
                                   title: model.settings.title.isEmpty ? "TRIP" : model.settings.title,
                                   selected: model.settings.style == style) {
@@ -321,6 +321,7 @@ private struct StyleCard: View {
                     }
                     LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.45)],
                                    startPoint: .top, endPoint: .bottom)
+                    frameHint
                     titleSample
                         .padding(.horizontal, 6)
                     VStack {
@@ -335,7 +336,7 @@ private struct StyleCard: View {
                     }
                     .padding(6)
                 }
-                .frame(width: 112, height: 199)
+                .frame(width: 96, height: 171)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -346,7 +347,8 @@ private struct StyleCard: View {
                 .scaleEffect(selected ? 1.0 : 0.95)
 
                 Text(style.title)
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .lineLimit(1)
                     .foregroundStyle(selected ? .white : Theme.secondaryText)
             }
         }
@@ -355,50 +357,183 @@ private struct StyleCard: View {
 
     @ViewBuilder private var titleSample: some View {
         let word = title.trimmingCharacters(in: .whitespaces)
-        switch style {
-        case .cinematic:
-            VStack {
+        ZStack {
+            switch style.titleLook {
+            case .reveal, .portal:
+                VStack {
+                    Text(word.uppercased())
+                        .font(.custom("Anton-Regular", size: style.titleLook == .portal ? 44 : 30))
+                        .minimumScaleFactor(0.3)
+                        .lineLimit(1)
+                        .foregroundStyle(style.titleLook == .portal ? AnyShapeStyle(.white.opacity(0.92)) : AnyShapeStyle(.white))
+                        .shadow(radius: 4)
+                        .padding(.top, style.titleLook == .portal ? 0 : 40)
+                    if style.titleLook == .reveal { Spacer() }
+                }
+            case .punch:
                 Text(word.uppercased())
-                    .font(.custom("Anton-Regular", size: 30))
+                    .font(.custom("Anton-Regular", size: 28))
                     .minimumScaleFactor(0.3)
                     .lineLimit(1)
                     .shadow(radius: 4)
-                    .padding(.top, 40)
-                Spacer()
-            }
-        case .flash:
-            Text(word.uppercased())
-                .font(.custom("Anton-Regular", size: 28))
-                .minimumScaleFactor(0.3)
-                .lineLimit(1)
+            case .type:
+                VStack(spacing: 2) {
+                    Text(word.uppercased())
+                        .font(.custom("BebasNeue-Regular", size: 32))
+                        .minimumScaleFactor(0.3)
+                        .lineLimit(1)
+                    Rectangle().fill(.white).frame(height: 2)
+                }
+                .fixedSize(horizontal: false, vertical: true)
                 .shadow(radius: 4)
-        case .beat:
-            VStack(spacing: 2) {
+            case .rise:
                 Text(word.uppercased())
-                    .font(.custom("BebasNeue-Regular", size: 32))
-                    .minimumScaleFactor(0.3)
-                    .lineLimit(1)
-                Rectangle().fill(.white).frame(height: 2)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .shadow(radius: 4)
-        case .story:
-            Text(word.uppercased())
-                .font(.system(size: 22, weight: .heavy))
-                .minimumScaleFactor(0.3)
-                .lineLimit(1)
-                .shadow(radius: 4)
-        case .chill:
-            VStack {
-                Spacer()
-                Text(word.capitalized)
-                    .font(.custom("Didot-Italic", size: 24))
+                    .font(.system(size: 22, weight: .heavy))
                     .minimumScaleFactor(0.3)
                     .lineLimit(1)
                     .shadow(radius: 4)
-                    .padding(.bottom, 60)
+            case .elegant:
+                VStack {
+                    Spacer()
+                    Text(word.capitalized)
+                        .font(.custom("Didot-Italic", size: 24))
+                        .minimumScaleFactor(0.3)
+                        .lineLimit(1)
+                        .shadow(radius: 4)
+                        .padding(.bottom, 60)
+                }
+            case .wide:
+                Text(word.uppercased())
+                    .font(.custom("AvenirNext-UltraLight", size: 15))
+                    .tracking(5)
+                    .minimumScaleFactor(0.3)
+                    .lineLimit(1)
+                    .shadow(radius: 4)
+            case .script:
+                VStack {
+                    Spacer()
+                    Text(word.capitalized)
+                        .font(.custom("GreatVibes-Regular", size: 30))
+                        .minimumScaleFactor(0.3)
+                        .lineLimit(1)
+                        .foregroundStyle(style.frame == .journal ? Color(red: 0.16, green: 0.2, blue: 0.32) : .white)
+                        .shadow(radius: style.frame == .journal ? 0 : 4)
+                        .padding(.bottom, style.frame == .journal ? 14 : 34)
+                }
+            case .vcr:
+                VStack {
+                    Spacer()
+                    HStack {
+                        Text(word.uppercased())
+                            .font(.custom("VT323-Regular", size: 20))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.3)
+                            .shadow(color: .black, radius: 0, x: 1, y: 1)
+                        Spacer()
+                    }
+                    .padding(.leading, 10)
+                    .padding(.bottom, 26)
+                }
+            case .statement:
+                VStack(spacing: 0) {
+                    Spacer()
+                    Text("no signal,")
+                        .font(.custom("PlayfairDisplay-Italic", size: 13))
+                    Text(word.uppercased())
+                        .font(.custom("Anton-Regular", size: 30))
+                        .minimumScaleFactor(0.3)
+                        .lineLimit(1)
+                    Spacer().frame(height: 46)
+                }
+                .shadow(radius: 4)
+            case .none:
+                if style.caption == .pov {
+                    Text("POV: you made it")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 5))
+                        .offset(y: 30)
+                }
+            }
+            if style.caption == .countdown {
+                VStack {
+                    Spacer()
+                    Text("5")
+                        .font(.custom("Anton-Regular", size: 40))
+                        .shadow(radius: 4)
+                        .padding(.bottom, 20)
+                }
             }
         }
+    }
+
+    /// A hint of the style's frame treatment.
+    @ViewBuilder private var frameHint: some View {
+        switch style.frame {
+        case .letterbox:
+            VStack {
+                Color.black.frame(height: 20)
+                Spacer()
+                Color.black.frame(height: 20)
+            }
+        case .camcorder:
+            VStack {
+                HStack(spacing: 3) {
+                    Circle().fill(.red).frame(width: 6, height: 6)
+                    Text("REC").font(.custom("VT323-Regular", size: 13))
+                    Spacer()
+                }
+                .padding(.leading, 30)
+                .padding(.top, 9)
+                Spacer()
+            }
+        case .filmRoll:
+            HStack {
+                sprockets
+                Spacer()
+                sprockets
+            }
+        case .journal:
+            let paper = Color(red: 0.95, green: 0.92, blue: 0.85)
+            VStack(spacing: 0) {
+                paper.frame(height: 40)
+                HStack(spacing: 0) {
+                    paper.frame(width: 8)
+                    Spacer()
+                    paper.frame(width: 8)
+                }
+                paper.frame(height: 40)
+            }
+        case .prints:
+            RoundedRectangle(cornerRadius: 2)
+                .stroke(.white, lineWidth: 5)
+                .padding(EdgeInsets(top: 38, leading: 10, bottom: 38, trailing: 10))
+                .rotationEffect(.degrees(-4))
+                .shadow(radius: 3)
+        case .split:
+            VStack(spacing: 0) {
+                Spacer()
+                Rectangle().fill(.white).frame(height: 2)
+                Spacer()
+                Rectangle().fill(.white).frame(height: 2)
+                Spacer()
+            }
+        case .none:
+            EmptyView()
+        }
+    }
+
+    private var sprockets: some View {
+        VStack(spacing: 6) {
+            ForEach(0..<14, id: \.self) { _ in
+                RoundedRectangle(cornerRadius: 1).fill(.white.opacity(0.8)).frame(width: 5, height: 7)
+            }
+        }
+        .padding(.vertical, 4)
+        .frame(width: 11)
+        .background(Color.black)
     }
 }
 

@@ -160,6 +160,7 @@ final class AppModel: ObservableObject {
         settings.style = style
         settings.lengthSeconds = style.suggestedLength
         settings.showDayLabels = style.suggestsDayLabels
+        settings.look = style.look
     }
 
     private func dateSubtitle() -> String {

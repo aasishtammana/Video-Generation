@@ -40,9 +40,16 @@ final class TextRenderer {
         UIFont(name: name, size: size) ?? UIFont.systemFont(ofSize: size, weight: fallback)
     }
 
-    private static func attributes(font: UIFont, kern: CGFloat, alpha: CGFloat = 1) -> [NSAttributedString.Key: Any] {
-        [.font: font, .kern: kern, .foregroundColor: UIColor.white.withAlphaComponent(alpha)]
+    private static func attributes(font: UIFont, kern: CGFloat, alpha: CGFloat = 1,
+                                   color: UIColor = .white) -> [NSAttributedString.Key: Any] {
+        [.font: font, .kern: kern, .foregroundColor: color.withAlphaComponent(alpha)]
     }
+
+    /// Dark ink, for text on paper (Journal, prints).
+    static let ink = UIColor(red: 0.16, green: 0.15, blue: 0.2, alpha: 1)
+
+    /// Set by the renderer: the frame drawn around the shots (some text sits on the paper).
+    var frame: FrameKind = .none
 
     private struct TitleSpec {
         var fontName: String
@@ -72,6 +79,24 @@ final class TextRenderer {
         case .elegant:
             return TitleSpec(fontName: "Didot-Italic", maxSize: 190, minSize: 56, kernRatio: 0.02,
                              maxWidth: FX.width - 180, centerY: 0.44, shadow: true)
+        case .wide:
+            return TitleSpec(fontName: "AvenirNext-UltraLight", maxSize: 120, minSize: 44, kernRatio: 0.45,
+                             maxWidth: FX.width - 120, centerY: 0.5, shadow: true)
+        case .script:
+            return TitleSpec(fontName: "GreatVibes-Regular", maxSize: 230, minSize: 70, kernRatio: 0,
+                             maxWidth: FX.width - 140, centerY: 0.56, shadow: true)
+        case .vcr:
+            return TitleSpec(fontName: "VT323-Regular", maxSize: 170, minSize: 60, kernRatio: 0.03,
+                             maxWidth: FX.width - 160, centerY: 0.5, shadow: true)
+        case .portal:
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 1100, minSize: 200, kernRatio: 0,
+                             maxWidth: FX.width - 50, centerY: 0.5, shadow: false)
+        case .statement:
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 280, minSize: 90, kernRatio: 0.02,
+                             maxWidth: FX.width - 110, centerY: 0.6, shadow: true)
+        case .none:
+            return TitleSpec(fontName: "Anton-Regular", maxSize: 200, minSize: 60, kernRatio: 0,
+                             maxWidth: FX.width - 120, centerY: 0.5, shadow: true)
         }
     }
 
@@ -178,6 +203,12 @@ final class TextRenderer {
                 layer = drawTag(overlay, local: local, keepsToEnd: keepsToEnd)
             case .chapter:
                 layer = drawChapter(overlay, local: local)
+            case .pov:
+                layer = drawPOV(overlay, local: local)
+            case .countdown:
+                layer = drawCountdown(overlay, local: local)
+            case .note:
+                layer = frame == .journal ? drawJournalNote(overlay, local: local) : nil   // prints draw their own
             }
             guard let layer else { continue }
             var isTag = false
@@ -207,9 +238,15 @@ final class TextRenderer {
 
     private func drawTitle(_ overlay: TextOverlay, look: TitleLook, local: Double, beat: Double,
                            keepsToEnd: Bool) -> CIImage? {
+        switch look {
+        case .none, .portal: return nil   // the portal is drawn by the renderer, as a window
+        case .statement: return drawStatement(overlay, local: local, keepsToEnd: keepsToEnd)
+        default: break
+        }
         let layout = titleLayout(overlay.text, look: look)
         let spec = Self.spec(for: look)
-        let centerY = FX.height * spec.centerY
+        var centerY = FX.height * spec.centerY
+        if frame == .journal { centerY = FX.height * 0.885 }      // on the paper, above the photo
         let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
         let originY = centerY - layout.height / 2
         // The box the capital letters fill (Core Image coordinates: y grows upwards).
@@ -320,7 +357,298 @@ final class TextRenderer {
             var placed = FX.translated(word, x: x, y: originY)
             placed = FX.gaussian(placed, sigma: 8 * (1 - q) + 6 * exit)
             return FX.opacity(placed, FX.clamp(local / 1.0) * (1 - exit))
+
+        case .wide:
+            // Thin capitals, very widely spaced, closing in slowly while they fade up.
+            let q = FX.easeOut(local / 2.4)
+            let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.5, keepsToEnd: keepsToEnd))
+            let extraKern = CGFloat((1 - q) * 26).rounded()
+            let font = Self.font(layout.fontName, layout.size, fallback: .ultraLight)
+            guard let word = image(overlay.text, attributes: Self.attributes(font: font, kern: layout.kern + extraKern),
+                                   key: "D|\(layout.size)|\(extraKern)|\(overlay.text)") else { return nil }
+            let x = (FX.width - word.extent.width) / 2 + extraKern / 2
+            var placed = FX.translated(word, x: x, y: originY)
+            placed = FX.gaussian(placed, sigma: 6 * (1 - FX.easeOut(local / 0.9)) + 6 * exit)
+            return FX.opacity(placed, FX.clamp(local / 0.9) * (1 - exit))
+
+        case .script:
+            // Written on left to right behind a soft-edged wipe.
+            let onPaper = frame == .journal
+            let font = Self.font(layout.fontName, layout.size, fallback: .regular)
+            let attrs = Self.attributes(font: font, kern: layout.kern, color: onPaper ? Self.ink : .white)
+            guard let word = image(overlay.text, attributes: attrs, key: "S|\(onPaper)|\(layout.size)|\(overlay.text)",
+                                   shadow: !onPaper) else { return nil }
+            let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
+            let placed = FX.translated(word, x: originX, y: originY)
+            let q = FX.easeInOut(local / 1.3)
+            let edge = placed.extent.minX + (placed.extent.width + 160) * CGFloat(q)
+            guard let wipe = CIFilter(name: "CILinearGradient", parameters: [
+                "inputPoint0": CIVector(x: edge - 160, y: 0),
+                "inputPoint1": CIVector(x: edge, y: 0),
+                "inputColor0": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
+                "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
+            ])?.outputImage?.cropped(to: placed.extent) else { return FX.opacity(placed, 1 - exit) }
+            let written = placed.applyingFilter("CIBlendWithAlphaMask", parameters: [
+                "inputBackgroundImage": CIImage.empty(),
+                "inputMaskImage": wipe,
+            ])
+            return FX.opacity(written, 1 - exit)
+
+        case .vcr:
+            // Camcorder on-screen text: types on fast, with a blinking block cursor.
+            let exit = exitAmount(overlay, local: local, length: 0.2, keepsToEnd: keepsToEnd)
+            guard exit < 0.5 else { return nil }
+            var out: CIImage? = nil
+            var shown = 0
+            for (i, letterImage) in layout.letters.enumerated() {
+                guard local >= Double(i) * 0.05 else { break }
+                shown = i + 1
+                guard let letter = letterImage else { continue }
+                let placed = FX.translated(letter, x: originX + layout.offsets[i], y: originY)
+                out = out.map { placed.composited(over: $0) } ?? placed
+            }
+            if Int(local / 0.4) % 2 == 0 {
+                let x = originX + Self.pad + (shown < layout.offsets.count ? layout.offsets[shown] : layout.totalWidth) + 8
+                let cursor = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+                    .cropped(to: CGRect(x: x, y: caps.minY, width: caps.height * 0.55, height: caps.height))
+                out = out.map { cursor.composited(over: $0) } ?? cursor
+            }
+            return out
+
+        case .none, .portal, .statement:
+            return nil
         }
+    }
+
+    // MARK: Good Vibes statement
+
+    /// A small italic line over a big bold one ("no signal, / GOOD VIBES"); the big letters
+    /// rise one by one. Stays for the whole reel, behind the subject.
+    private func drawStatement(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
+        let parts = overlay.text.components(separatedBy: "\n")
+        let big = parts.last ?? overlay.text
+        let small = parts.count > 1 ? parts[0] : ""
+        let layout = titleLayout(big, look: .statement)
+        let centerY = FX.height * Self.spec(for: .statement).centerY
+        let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
+        let originY = centerY - layout.height / 2
+        let baseline = originY + layout.height - Self.pad - layout.ascender
+        titleRect = CGRect(x: originX + Self.pad, y: baseline, width: layout.totalWidth, height: layout.capHeight)
+        titleFontSize = layout.size
+        let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
+        var out: CIImage? = nil
+        for (i, letterImage) in layout.letters.enumerated() {
+            guard let letter = letterImage else { continue }
+            let q = FX.easeOutExpo((local - 0.25 - Double(i) * 0.06) / 0.7)
+            guard q > 0 else { continue }
+            let rise = CGFloat(1 - q) * -layout.capHeight * 0.6
+            let placed = FX.opacity(FX.translated(letter, x: originX + layout.offsets[i], y: originY + rise),
+                                    FX.clamp(q * 1.6) * (1 - exit))
+            out = out.map { placed.composited(over: $0) } ?? placed
+        }
+        if !small.isEmpty {
+            let size = max(44, min(84, layout.size * 0.36)).rounded()
+            let font = Self.font("PlayfairDisplay-Italic", size, fallback: .regular)
+            if let line = image(small, attributes: Self.attributes(font: font, kern: 0.5), key: "V|\(size)|\(small)") {
+                let q = FX.easeOut(local / 0.6)
+                let x = (FX.width - line.extent.width) / 2
+                let lineBase = baseline + layout.capHeight + size * 0.35
+                let y = lineBase - (line.extent.height - Self.pad - font.ascender) + CGFloat(1 - q) * -30
+                let placed = FX.opacity(FX.translated(line, x: x, y: y), q * (1 - exit))
+                out = out.map { placed.composited(over: $0) } ?? placed
+            }
+        }
+        return out
+    }
+
+    // MARK: Captions
+
+    /// "POV: ..." in a white rounded box with black text, the classic Reels caption.
+    private func drawPOV(_ overlay: TextOverlay, local: Double) -> CIImage? {
+        let key = "P|\(overlay.text)"
+        let box: CIImage
+        if let cached = cache[key] {
+            box = cached
+        } else {
+            let font = UIFont.systemFont(ofSize: 50, weight: .semibold)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            paragraph.lineSpacing = 4
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black,
+                                                        .paragraphStyle: paragraph]
+            let string = NSAttributedString(string: overlay.text, attributes: attrs)
+            let maxWidth = FX.width - 220
+            let bounds = string.boundingRect(with: CGSize(width: maxWidth, height: 1000),
+                                             options: [.usesLineFragmentOrigin], context: nil).integral
+            let padX: CGFloat = 34, padY: CGFloat = 22
+            let size = CGSize(width: bounds.width + padX * 2, height: bounds.height + padY * 2)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                UIColor.white.setFill()
+                UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 22).fill()
+                string.draw(with: CGRect(x: padX, y: padY, width: bounds.width, height: bounds.height),
+                            options: [.usesLineFragmentOrigin], context: nil)
+            }
+            guard let cg = rendered.cgImage else { return nil }
+            box = CIImage(cgImage: cg)
+            cache[key] = box
+        }
+        let q = FX.easeOutBack(local / 0.3)
+        let exit = FX.easeIn(FX.clamp((local - (overlay.duration - 0.15)) / 0.15))
+        let x = (FX.width - box.extent.width) / 2
+        let y = FX.height * 0.7
+        let placed = FX.translated(box, x: x, y: y)
+        let scaled = FX.scaled(placed, by: CGFloat(0.85 + 0.15 * q),
+                               around: CGPoint(x: FX.width / 2, y: y + box.extent.height / 2))
+        return FX.opacity(scaled, FX.clamp(local / 0.12) * (1 - exit))
+    }
+
+    /// Top 5: a huge number and the place, sliding in from the left ("3|KYOTO").
+    private func drawCountdown(_ overlay: TextOverlay, local: Double) -> CIImage? {
+        let parts = overlay.text.components(separatedBy: "|")
+        let number = parts.first ?? ""
+        let place = parts.count > 1 ? parts[1] : ""
+        let q = FX.easeOutExpo(local / 0.5)
+        let exit = FX.easeIn(FX.clamp((local - (overlay.duration - 0.2)) / 0.2))
+        let slide = CGFloat(1 - q) * -160 + CGFloat(exit) * -80
+        var out: CIImage? = nil
+        let numberFont = Self.font("Anton-Regular", 340)
+        if let digits = image(number, attributes: Self.attributes(font: numberFont, kern: 0), key: "N|\(number)") {
+            let placed = FX.translated(digits, x: 50 - Self.pad + slide, y: FX.height * 0.12 - Self.pad)
+            out = placed
+        }
+        if !place.isEmpty {
+            let font = Self.font("BebasNeue-Regular", 78)
+            if let label = image(place, attributes: Self.attributes(font: font, kern: 5), key: "O|\(place)") {
+                let placed = FX.translated(label, x: 60 - Self.pad + slide * 0.6, y: FX.height * 0.12 - Self.pad - 70)
+                out = out.map { placed.composited(over: $0) } ?? placed
+            }
+        }
+        return out.map { FX.opacity($0, FX.clamp(q * 2) * (1 - exit)) }
+    }
+
+    /// Journal: the date written under the photo window.
+    private func drawJournalNote(_ overlay: TextOverlay, local: Double) -> CIImage? {
+        guard let note = noteImage(overlay.text, size: 74) else { return nil }
+        let q = FX.easeOut(local / 0.5)
+        let exit = FX.easeIn(FX.clamp((local - (overlay.duration - 0.2)) / 0.2))
+        let window = FrameGeometry.journalWindow
+        let x = (FX.width - note.extent.width) / 2
+        let y = window.minY - note.extent.height - 6
+        return FX.opacity(FX.translated(note, x: x, y: y), q * (1 - exit))
+    }
+
+    /// Camcorder on-screen text: white VT323 with a hard dark shadow.
+    func hudImage(_ text: String, size: CGFloat) -> CIImage? {
+        let key = "H|\(size)|\(text)"
+        if let cached = cache[key] { return cached }
+        let font = Self.font("VT323-Regular", size, fallback: .bold)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .kern: 2, .foregroundColor: UIColor.white]
+        let string = NSAttributedString(string: text, attributes: attrs)
+        let pad = Self.pad
+        let canvas = CGSize(width: ceil(string.size().width + pad * 2), height: ceil(string.size().height + pad * 2))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let rendered = UIGraphicsImageRenderer(size: canvas, format: format).image { context in
+            context.cgContext.setShadow(offset: CGSize(width: 3, height: 3), blur: 0,
+                                        color: UIColor.black.withAlphaComponent(0.7).cgColor)
+            string.draw(at: CGPoint(x: pad, y: pad))
+        }
+        guard let cg = rendered.cgImage else { return nil }
+        let image = CIImage(cgImage: cg)
+        cache[key] = image
+        return image
+    }
+
+    /// A handwritten note in dark ink (for prints and the journal page).
+    func noteImage(_ text: String, size: CGFloat) -> CIImage? {
+        let font = Self.font("GreatVibes-Regular", size, fallback: .regular)
+        return image(text, attributes: Self.attributes(font: font, kern: 0, color: Self.ink),
+                     key: "I|\(size)|\(text)", shadow: false)
+    }
+
+    // MARK: Text Portal
+
+    /// The portal word as a white-on-black mask in canvas coordinates at `local` seconds,
+    /// or nil once the camera has flown through. The letters pop in, hold while the shot plays
+    /// inside them, then the camera flies into the thickest stroke.
+    func portalMask(_ overlay: TextOverlay, local: Double) -> CIImage? {
+        let layout = titleLayout(overlay.text, look: .portal)
+        guard let word = layout.word else { return nil }
+        let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
+        let originY = FX.height / 2 - word.extent.height / 2
+        let placed = FX.translated(word, x: originX, y: originY)
+        let target = portalTarget(word: word, key: overlay.text).map {
+            CGPoint(x: $0.x + originX, y: $0.y + originY)
+        } ?? FX.center
+        let duration = overlay.duration
+        let flyStart = max(0.7, duration - 0.75)
+        let pop = FX.easeOut(local / 0.3)
+        let fly = FX.clamp((local - flyStart) / max(0.3, duration - flyStart))
+        let flyEase = fly <= 0 ? 0 : pow(2, 10 * fly - 10)          // ease-in expo
+        if fly >= 1 { return nil }
+        let zoom = CGFloat(1.12 - 0.12 * pop) * CGFloat(1 + 70 * flyEase)
+        // Zoom about the stroke point while drifting it to the centre of the screen.
+        let m = CGFloat(FX.easeInOut(fly * 3))
+        let anchor = CGPoint(x: target.x + (FX.center.x - target.x) * m, y: target.y + (FX.center.y - target.y) * m)
+        let transform = CGAffineTransform(translationX: -target.x, y: -target.y)
+            .concatenating(CGAffineTransform(scaleX: zoom, y: zoom))
+            .concatenating(CGAffineTransform(translationX: anchor.x, y: anchor.y))
+        let mask = FX.opacity(placed.transformed(by: transform), pop)
+        return mask.composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: FX.canvas))
+            .cropped(to: FX.canvas)
+    }
+
+    private var portalTargets: [String: CGPoint] = [:]
+
+    /// The point deepest inside the letters' strokes (word-image coordinates, y up), found with a
+    /// two-pass distance transform on a small copy, preferring points near the middle.
+    private func portalTarget(word: CIImage, key: String) -> CGPoint? {
+        if let cached = portalTargets[key] { return cached }
+        let scale: CGFloat = 0.125
+        let w = max(4, Int(word.extent.width * scale)), h = max(4, Int(word.extent.height * scale))
+        let small = word.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let context = CIContext(options: [.cacheIntermediates: false])
+        guard let px = SkyMask.rgba(of: small, canvas: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)),
+                                    width: w, height: h, context: context) else { return nil }
+        var d = [Float](repeating: 0, count: w * h)
+        for i in 0..<(w * h) { d[i] = px[i * 4 + 3] > 128 ? 1e6 : 0 }
+        for y in 0..<h {
+            for x in 0..<w where d[y * w + x] > 0 {
+                var v = d[y * w + x]
+                if x > 0 { v = min(v, d[y * w + x - 1] + 1) }
+                if y > 0 { v = min(v, d[(y - 1) * w + x] + 1) }
+                if x > 0 && y > 0 { v = min(v, d[(y - 1) * w + x - 1] + 1.41) }
+                if x < w - 1 && y > 0 { v = min(v, d[(y - 1) * w + x + 1] + 1.41) }
+                d[y * w + x] = v
+            }
+        }
+        for y in stride(from: h - 1, through: 0, by: -1) {
+            for x in stride(from: w - 1, through: 0, by: -1) where d[y * w + x] > 0 {
+                var v = d[y * w + x]
+                if x < w - 1 { v = min(v, d[y * w + x + 1] + 1) }
+                if y < h - 1 { v = min(v, d[(y + 1) * w + x] + 1) }
+                if x < w - 1 && y < h - 1 { v = min(v, d[(y + 1) * w + x + 1] + 1.41) }
+                if x > 0 && y < h - 1 { v = min(v, d[(y + 1) * w + x - 1] + 1.41) }
+                d[y * w + x] = v
+            }
+        }
+        var best: (score: Float, x: Int, y: Int)? = nil
+        for y in 0..<h {
+            for x in 0..<w where d[y * w + x] > 0 && d[y * w + x] < 1e5 {
+                let off = hypot(Float(x - w / 2), Float(y - h / 2))
+                let score = d[y * w + x] - 0.08 * off
+                if best == nil || score > best!.score { best = (score, x, y) }
+            }
+        }
+        guard let b = best else { return nil }
+        // Bitmap rows run top-down; the word image's y runs bottom-up.
+        let point = CGPoint(x: (CGFloat(b.x) + 0.5) / scale, y: (CGFloat(h - 1 - b.y) + 0.5) / scale)
+        portalTargets[key] = point
+        return point
     }
 
     /// The Chandrashila move: the word comes up from behind the ridge, fast then settling

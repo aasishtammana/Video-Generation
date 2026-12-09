@@ -22,6 +22,9 @@ targets:
         UIAppFonts:
           - Anton-Regular.ttf
           - BebasNeue-Regular.ttf
+          - GreatVibes-Regular.ttf
+          - PlayfairDisplay-Italic.ttf
+          - VT323-Regular.ttf
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
