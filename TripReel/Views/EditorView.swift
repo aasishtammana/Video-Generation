@@ -97,10 +97,15 @@ struct EditorView: View {
             } label: {
                 Label("Render", systemImage: "play.fill")
                     .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 11)
+                    .background(Capsule().fill(model.planEdited ? AnyShapeStyle(Theme.sunset) : AnyShapeStyle(Theme.card)))
+                    .shadow(color: model.planEdited ? Theme.sunsetColors[1].opacity(0.5) : .clear, radius: 10)
             }
-            .buttonStyle(GlowButtonStyle(enabled: model.planEdited))
-            .fixedSize()
+            .buttonStyle(.plain)
             .disabled(!model.planEdited)
+            .opacity(model.planEdited ? 1 : 0.5)
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)

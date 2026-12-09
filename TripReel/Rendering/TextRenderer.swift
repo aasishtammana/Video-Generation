@@ -74,7 +74,8 @@ final class TextRenderer {
         // The portal needs thick letters to see the shot through.
         if look == .portal && ![.anton, .bebas, .heavy, .futura].contains(font) { return spec }
         spec.fontName = font.fontName
-        if look != .wide { spec.kernRatio = font.kernRatio }
+        // The wide look keeps its spacing for capitals; handwriting and serifs never get spaced out.
+        if look != .wide || font.prefersTitleCase { spec.kernRatio = font.kernRatio }
         if font == .thin || font == .typewriter { spec.maxSize = min(spec.maxSize, 200) }
         return spec
     }

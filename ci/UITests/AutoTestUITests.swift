@@ -15,7 +15,7 @@ final class AutoTestUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let labels = ["Allow Full Access", "Allow Access to All Photos", "Allow All Photos", "Allow", "OK"]
         var tapped = false
-        let alertDeadline = Date().addingTimeInterval(25)
+        let alertDeadline = Date().addingTimeInterval(80)
         while !tapped && Date() < alertDeadline {
             for label in labels {
                 let button = springboard.buttons[label]

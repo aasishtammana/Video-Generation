@@ -40,11 +40,18 @@ enum AutoTest {
                 PHPhotoLibrary.requestAuthorization(for: .readWrite) { result in
                     if once.claim() { continuation.resume(returning: result) }
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 75) {
                     if once.claim() {
                         continuation.resume(returning: PHPhotoLibrary.authorizationStatus(for: .readWrite))
                     }
                 }
+            }
+            // The alert can be answered after the callback gave up: keep looking for a while.
+            var waited = 0
+            while status == .notDetermined && waited < 60 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                waited += 2
+                status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             }
         }
         note("photo access: \(status.rawValue)")
