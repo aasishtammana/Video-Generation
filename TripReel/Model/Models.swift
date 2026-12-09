@@ -165,6 +165,8 @@ struct MediaItem: Identifiable {
     var faceQuality: Double = 0           // 0...1, best face
     var motion: Double = 0                // videos: average frame difference
     var featurePrint: VNFeaturePrintObservation? = nil
+    /// Small luma fingerprint, the duplicate check's fallback when Vision isn't available.
+    var signature: [Float] = []
     /// Point of interest, normalised, origin bottom-left (Core Image / Vision convention).
     var focus: CGPoint = CGPoint(x: 0.5, y: 0.5)
     /// Box around the salient subject, normalised, origin bottom-left.

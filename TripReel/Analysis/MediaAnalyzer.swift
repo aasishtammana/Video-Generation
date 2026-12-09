@@ -65,6 +65,7 @@ final class MediaAnalyzer: @unchecked Sendable {
         AutoTest.trace("  image \(image.width)x\(image.height)")
         let metrics = ImageMetrics.measure(image)
         apply(metrics, to: &item)
+        item.signature = metrics.signature()
         AutoTest.trace("  metrics done")
         runVision(on: image, item: &item)
     }
@@ -136,6 +137,7 @@ final class MediaAnalyzer: @unchecked Sendable {
         // A clip counts as blurry only if most of it is, so use the median frame.
         let sharpValues = samples.map { $0.metrics.sharpness }.sorted()
         var metrics = samples[bestIndex].metrics
+        item.signature = metrics.signature()
         metrics.sharpness = sharpValues[sharpValues.count / 2]
         apply(metrics, to: &item)
         item.highlightTime = samples[bestIndex].time
@@ -271,20 +273,15 @@ enum ShotSelector {
     static func markDuplicates(_ items: inout [MediaItem]) {
         var kept: [Int] = []
         for i in items.indices {
-            guard items[i].rejectReason == nil, let print = items[i].featurePrint else { continue }
+            guard items[i].rejectReason == nil,
+                  items[i].featurePrint != nil || !items[i].signature.isEmpty else { continue }
             var duplicateOf: Int? = nil
             var compared = 0
             for j in kept.reversed() {
                 if items[i].date.timeIntervalSince(items[j].date) > 300 || compared >= 12 { break }
-                guard items[j].kind == items[i].kind, let other = items[j].featurePrint else { continue }
+                guard items[j].kind == items[i].kind else { continue }
                 compared += 1
-                var distance: Float = 0
-                do {
-                    try print.computeDistance(&distance, to: other)
-                } catch {
-                    continue
-                }
-                if Double(distance) < threshold(for: print) {
+                if isSimilar(items[i], items[j]) {
                     duplicateOf = j
                     break
                 }
@@ -301,6 +298,17 @@ enum ShotSelector {
                 kept.append(i)
             }
         }
+    }
+
+    /// Vision feature prints when both shots have one, otherwise the luma fingerprints.
+    private static func isSimilar(_ a: MediaItem, _ b: MediaItem) -> Bool {
+        if let print = a.featurePrint, let other = b.featurePrint {
+            var distance: Float = 0
+            if (try? print.computeDistance(&distance, to: other)) != nil {
+                return Double(distance) < threshold(for: print)
+            }
+        }
+        return ImageMetrics.signatureDistance(a.signature, b.signature) < 0.3
     }
 
     private static func threshold(for print: VNFeaturePrintObservation) -> Double {

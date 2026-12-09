@@ -29,9 +29,11 @@ final class AutoTestUITests: XCTestCase {
         }
         print("AUTOTEST-UI: permission alert tapped = \(tapped)")
 
-        // iOS 18 may follow up with a confirmation sheet.
+        // iOS 18 may follow up with a confirmation sheet. (A plain check rather than
+        // waitForExistence: a failed wait snapshots the busy app, which can stall.)
+        Thread.sleep(forTimeInterval: 2)
         let confirm = springboard.buttons["Allow Full Access"]
-        if confirm.waitForExistence(timeout: 3) { confirm.tap() }
+        if confirm.exists { confirm.tap() }
 
         let deadline = Date().addingTimeInterval(45 * 60)
         while app.state != .notRunning && Date() < deadline {

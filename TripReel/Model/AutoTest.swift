@@ -27,6 +27,8 @@ enum AutoTest {
         AutoTest.recorder = recorder
         func note(_ line: String) { recorder.note(line) }
         note("started")
+        let heartbeat = Heartbeat(url: documents.appendingPathComponent("heartbeat.txt"))
+        heartbeat.start()
 
         var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         note("photo access before asking: \(status.rawValue)")
@@ -139,6 +141,7 @@ enum AutoTest {
             flush()
         }
         flush()
+        heartbeat.stop()
         try? Data("done".utf8).write(to: documents.appendingPathComponent("autotest.done"))
         note("done")
         exit(0)
@@ -172,5 +175,64 @@ final class Recorder: @unchecked Sendable {
         let text = log.joined(separator: "\n")
         lock.unlock()
         try? Data(text.utf8).write(to: url)
+    }
+}
+
+/// Every few seconds: is the main thread answering, and how much memory are we using?
+/// Written to its own file so CI can tell a hang from slow progress.
+final class Heartbeat: @unchecked Sendable {
+    private let url: URL
+    private let queue = DispatchQueue(label: "com.tripreel.heartbeat")
+    private var timer: DispatchSourceTimer?
+    private let lock = NSLock()
+    private var pingSent: Date?
+    private let began = Date()
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    func start() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 2, repeating: 5)
+        timer.setEventHandler { [weak self] in self?.beat() }
+        timer.resume()
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func beat() {
+        let now = Date()
+        lock.lock()
+        let waiting = pingSent.map { now.timeIntervalSince($0) } ?? 0
+        if pingSent == nil {
+            pingSent = now
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                self.pingSent = nil
+                self.lock.unlock()
+            }
+        }
+        lock.unlock()
+        let line = String(format: "%.0f s: main thread lag %.1f s, memory %.0f MB, vision %@",
+                          now.timeIntervalSince(began), waiting, Self.memoryMB(),
+                          VisionRunner.isUnavailable ? "off" : "on")
+        try? Data((line + "\n").utf8).write(to: url)
+    }
+
+    static func memoryMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
     }
 }

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreML
 import Photos
 import UIKit
 import Vision
@@ -85,30 +86,97 @@ enum PhotoLoader {
     }
 }
 
-/// Runs one Vision request with a watchdog: if it hasn't finished after `timeout` seconds
-/// it is cancelled, so a stuck model can't freeze the app. Returns false if it failed.
+/// Runs Vision requests one at a time on a private queue with a hard time limit.
+/// A request that hangs is abandoned rather than cancelled (cancelling a hung request can
+/// block too). After two hangs in a row Vision is switched off for the session and callers
+/// fall back to their non-Vision paths.
 enum VisionRunner {
+    private final class State: @unchecked Sendable {
+        let queue = DispatchQueue(label: "com.tripreel.vision", qos: .userInitiated)
+        let gate = DispatchSemaphore(value: 1)
+        private let lock = NSLock()
+        private var failures = 0
+        private var off = false
+
+        var isOff: Bool {
+            lock.lock(); defer { lock.unlock() }
+            return off
+        }
+
+        /// Returns true when this failure switched Vision off.
+        func recordHang() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            failures += 1
+            if failures >= 2 && !off {
+                off = true
+                return true
+            }
+            return false
+        }
+
+        func recordSuccess() {
+            lock.lock(); defer { lock.unlock() }
+            failures = 0
+        }
+    }
+
+    private final class Outcome: @unchecked Sendable {
+        var error: Error?
+    }
+
+    private static let state = State()
+
+    /// True once Vision has been switched off after repeated hangs.
+    static var isUnavailable: Bool { state.isOff }
+
     @discardableResult
     static func perform(_ request: VNRequest, on handler: VNImageRequestHandler, timeout: Double = 12) -> Bool {
+        if state.isOff { return false }
         #if targetEnvironment(simulator)
-        // The simulator has no Neural Engine; GPU/ANE paths can hang there.
-        request.usesCPUOnly = true
+        preferCPU(request)
         #endif
-        let finished = OnceFlag()
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-            if finished.claim() {
-                request.cancel()
-                AutoTest.trace("  vision \(type(of: request)) cancelled after \(timeout) s")
-            }
-        }
-        do {
-            try handler.perform([request])
-            _ = finished.claim()
-            return true
-        } catch {
-            _ = finished.claim()
-            AutoTest.trace("  vision \(type(of: request)) failed: \(error.localizedDescription)")
+        let name = String(describing: type(of: request))
+        guard state.gate.wait(timeout: .now() + timeout) == .success else {
+            if state.recordHang() { AutoTest.trace("  vision switched off (queue stuck)") }
+            AutoTest.trace("  vision \(name) skipped: queue busy")
             return false
+        }
+        if state.isOff {
+            state.gate.signal()
+            return false
+        }
+        let finished = DispatchSemaphore(value: 0)
+        let outcome = Outcome()
+        state.queue.async {
+            do {
+                try handler.perform([request])
+            } catch {
+                outcome.error = error
+            }
+            state.gate.signal()
+            finished.signal()
+        }
+        guard finished.wait(timeout: .now() + timeout) == .success else {
+            let switchedOff = state.recordHang()
+            AutoTest.trace("  vision \(name) hung for \(Int(timeout)) s\(switchedOff ? "; Vision switched off" : "")")
+            return false
+        }
+        state.recordSuccess()
+        if let error = outcome.error {
+            AutoTest.trace("  vision \(name) failed: \(error.localizedDescription)")
+            return false
+        }
+        return true
+    }
+
+    /// The simulator has no Neural Engine and a virtual GPU; run on the CPU there.
+    /// (`usesCPUOnly` is ignored since iOS 17; this is Apple's suggested replacement.)
+    private static func preferCPU(_ request: VNRequest) {
+        for device in MLComputeDevice.allComputeDevices {
+            if case .cpu = device {
+                request.setComputeDevice(device, for: .main)
+                break
+            }
         }
     }
 }

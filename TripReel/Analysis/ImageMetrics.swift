@@ -88,6 +88,35 @@ struct ImageMetrics {
         )
     }
 
+    /// A tiny exposure-independent fingerprint (grid x grid luma blocks, zero mean, unit
+    /// spread). Used to spot near-duplicates when Vision feature prints aren't available.
+    func signature(grid: Int = 12) -> [Float] {
+        guard width >= grid, height >= grid, luma.count == width * height else { return [] }
+        var cells = [Float](repeating: 0, count: grid * grid)
+        var counts = [Float](repeating: 0, count: grid * grid)
+        for y in 0..<height {
+            let cy = min(grid - 1, y * grid / height)
+            for x in 0..<width {
+                let cx = min(grid - 1, x * grid / width)
+                cells[cy * grid + cx] += luma[y * width + x]
+                counts[cy * grid + cx] += 1
+            }
+        }
+        for i in cells.indices { cells[i] /= max(1, counts[i]) }
+        let mean = cells.reduce(0, +) / Float(cells.count)
+        let spread = sqrt(cells.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(cells.count))
+        let scale: Float = spread > 0.01 ? 1 / spread : 0
+        return cells.map { ($0 - mean) * scale }
+    }
+
+    /// Mean absolute difference between two signatures: ~0 for the same shot, ~0.8 for unrelated ones.
+    static func signatureDistance(_ a: [Float], _ b: [Float]) -> Double {
+        guard a.count == b.count, !a.isEmpty else { return .infinity }
+        var total: Float = 0
+        for i in a.indices { total += abs(a[i] - b[i]) }
+        return Double(total) / Double(a.count)
+    }
+
     /// Mean absolute luma difference between two same-sized measurements (0...1).
     static func difference(_ a: ImageMetrics, _ b: ImageMetrics) -> Double {
         guard a.width == b.width, a.height == b.height, !a.luma.isEmpty else { return 0 }
