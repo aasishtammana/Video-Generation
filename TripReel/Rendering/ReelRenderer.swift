@@ -176,7 +176,9 @@ final class ReelRenderer {
             }
             // Couldn't stream it: fall back to a still of the clip.
         }
-        photos[i] = await PhotoClip.load(asset, wantMask: segment.motion == .parallax, context: context)
+        // Flicker shots are on screen for 3 frames: a smaller copy loads much faster.
+        let side: CGFloat = segment.duration < 0.3 ? 1500 : 2600
+        photos[i] = await PhotoClip.load(asset, wantMask: segment.motion == .parallax, context: context, side: side)
     }
 
     // MARK: - Frames

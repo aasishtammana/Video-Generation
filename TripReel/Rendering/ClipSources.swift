@@ -14,8 +14,8 @@ final class PhotoClip {
         self.subjectMask = subjectMask
     }
 
-    static func load(_ asset: PHAsset, wantMask: Bool, context: CIContext) async -> PhotoClip? {
-        guard let cgImage = await PhotoLoader.image(for: asset, side: 2600, fast: false) else { return nil }
+    static func load(_ asset: PHAsset, wantMask: Bool, context: CIContext, side: CGFloat = 2600) async -> PhotoClip? {
+        guard let cgImage = await PhotoLoader.image(for: asset, side: side, fast: false) else { return nil }
         let image = CIImage(cgImage: cgImage)
         var mask: CIImage? = nil
         if wantMask && asset.mediaType == .image {
