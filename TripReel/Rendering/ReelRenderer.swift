@@ -523,9 +523,14 @@ final class ReelRenderer {
         }
         guard t >= title.start - 0.001 else { return }
         skylineTried = true
+        AutoTest.trace("  skyline: looking at the frame at \(String(format: "%.2f", t)) s")
         let clock = CFAbsoluteTimeGetCurrent()
         defer { timings["skyline", default: 0] += CFAbsoluteTimeGetCurrent() - clock }
-        guard let sky = SkyMask.analyse(raw, canvas: FX.canvas, context: context) else { return }
+        guard let sky = SkyMask.analyse(raw, canvas: FX.canvas, context: context) else {
+            AutoTest.trace("  skyline: couldn't read the frame")
+            return
+        }
+        AutoTest.trace("  skyline: sky \(String(format: "%.2f", sky.fraction)) in \(String(format: "%.2f", CFAbsoluteTimeGetCurrent() - clock)) s")
         guard sky.fraction > 0.06 && sky.fraction < 0.85 else { return }
         var person: [UInt8]? = nil
         let isVideo = plan.segments[k].item.kind == .video
@@ -541,6 +546,7 @@ final class ReelRenderer {
         }
         var metrics = text.titleMetrics(title.text, look: .reveal)
         var skylineY = skyline(width: metrics.width)
+        AutoTest.trace("  skyline: ridge at \(Int(skylineY)) px, title cap \(Int(metrics.capHeight)) px, person \(person != nil)")
         // Needs real sky above the ridge and land that isn't just the bottom edge.
         guard skylineY > FX.height * 0.12, skylineY < FX.height * 0.8 else { return }
         // The letters sink a fifth of their height behind the ridge, and the tag sits above
@@ -551,6 +557,7 @@ final class ReelRenderer {
             text.skylineMaxSize = (metrics.size * room / metrics.capHeight).rounded(.down)
             metrics = text.titleMetrics(title.text, look: .reveal)
             skylineY = skyline(width: metrics.width)
+            AutoTest.trace("  skyline: title shrunk to \(Int(metrics.size)) pt, ridge at \(Int(skylineY)) px")
             guard skylineY > FX.height * 0.12, skylineY < FX.height * 0.8,
                   skylineY - FX.height * 0.06 >= metrics.capHeight * 1.2 else {
                 text.skylineMaxSize = nil
@@ -560,6 +567,7 @@ final class ReelRenderer {
         var base = skylineY + 0.2 * metrics.capHeight
         base = max(base, metrics.capHeight * 1.6 + FX.height * 0.06)            // keep it in frame
         text.skylineBaseline = FX.height - base
+        AutoTest.trace("  skyline: title rests at \(Int(base)) px from the top")
     }
 
     /// The sky in a frame, for clipping the skyline title. Recomputed every few frames; keeps
