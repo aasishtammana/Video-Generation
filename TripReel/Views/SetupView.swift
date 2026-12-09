@@ -1,11 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// First screen: pick the trip's dates.
+/// First screen: pick the trip's dates or an album.
 struct SetupView: View {
     @EnvironmentObject var model: AppModel
     @State private var preset: DatePreset = .week
     @State private var appeared = false
+    @State private var mode: Mode = .dates
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case dates = "Dates"
+        case album = "Album"
+        var id: String { rawValue }
+    }
 
     enum DatePreset: String, CaseIterable, Identifiable {
         case week = "Last 7 days"
@@ -32,7 +39,12 @@ struct SetupView: View {
                 VStack(alignment: .leading, spacing: 30) {
                     header
                     steps
-                    datesCard
+                    sourcePicker
+                    if mode == .dates {
+                        datesCard
+                    } else {
+                        albumsCard
+                    }
                     if let error = model.errorMessage {
                         errorCard(error)
                     }
@@ -53,10 +65,13 @@ struct SetupView: View {
                 Label("Find my best shots", systemImage: "sparkles")
             }
             .buttonStyle(GlowButtonStyle())
+            .disabled(mode == .album && !albumChosen)
+            .opacity(mode == .album && !albumChosen ? 0.5 : 1)
             .padding(.horizontal, 22)
             .padding(.bottom, 8)
         }
         .onAppear {
+            if albumChosen { mode = .album }
             withAnimation(.spring(response: 0.7, dampingFraction: 0.8)) { appeared = true }
         }
     }
@@ -73,7 +88,7 @@ struct SetupView: View {
             (Text("Your trip,\ncut like a\n") + Text("creator.").foregroundStyle(Theme.sunset))
                 .font(Theme.display(46))
                 .lineSpacing(-4)
-            Text("Pick the dates. TripReel finds your best shots and edits them into a 9:16 reel with beat cuts, motion and titles.")
+            Text("Pick the dates or an album. TripReel finds your best shots and edits them into a 9:16 reel with beat cuts, motion and titles.")
                 .font(.system(size: 16, weight: .medium, design: .rounded))
                 .foregroundStyle(Theme.secondaryText)
         }
@@ -85,6 +100,73 @@ struct SetupView: View {
             StepBadge(icon: "metronome.fill", text: "Cuts to\nthe beat")
             StepBadge(icon: "paperplane.fill", text: "Ready for\nInstagram")
         }
+    }
+
+    private var albumChosen: Bool {
+        if case .album = model.settings.source { return true }
+        return false
+    }
+
+    private var sourcePicker: some View {
+        HStack(spacing: 0) {
+            ForEach(Mode.allCases) { option in
+                Button {
+                    Theme.haptic()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { mode = option }
+                    if option == .dates {
+                        model.settings.source = .dates
+                    } else if model.albums.isEmpty {
+                        model.loadAlbums()
+                    }
+                } label: {
+                    Label(option.rawValue, systemImage: option == .dates ? "calendar" : "rectangle.stack.fill")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(mode == option ? .black : .white.opacity(0.75))
+                        .background {
+                            if mode == option {
+                                Capsule().fill(.white)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(4)
+        .background(Capsule().fill(Theme.card))
+        .overlay(Capsule().stroke(Theme.cardBorder))
+    }
+
+    private var albumsCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            SectionLabel(text: "Which album?")
+            if model.albumsLoading && model.albums.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView().tint(.white)
+                    Text("Loading albums")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .frame(maxWidth: .infinity, minHeight: 120)
+            } else if model.albums.isEmpty {
+                Text("No albums yet. Make one in Photos, or pick dates instead.")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.secondaryText)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 14) {
+                    ForEach(model.albums) { album in
+                        AlbumTile(album: album, selected: model.settings.source == .album(id: album.id, title: album.title)) {
+                            Theme.haptic()
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                                model.settings.source = .album(id: album.id, title: album.title)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .card()
     }
 
     private var datesCard: some View {
@@ -180,5 +262,75 @@ private struct StepBadge: View {
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.cardBorder))
+    }
+}
+
+private struct AlbumTile: View {
+    let album: AlbumInfo
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .topLeading) {
+                    if let cover = album.cover {
+                        AssetThumbnail(asset: cover)
+                    } else {
+                        Theme.sunsetDiagonal.opacity(0.4)
+                    }
+                    if album.isSmart {
+                        Image(systemName: icon)
+                            .font(.system(size: 11, weight: .bold))
+                            .padding(6)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .padding(6)
+                    }
+                }
+                .aspectRatio(1, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(selected ? AnyShapeStyle(Theme.sunset) : AnyShapeStyle(Theme.cardBorder),
+                                lineWidth: selected ? 3 : 1)
+                )
+                .overlay(alignment: .bottomTrailing) {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 22))
+                            .foregroundStyle(.white, Theme.sunsetColors[1])
+                            .padding(8)
+                    }
+                }
+                Text(album.title)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(Theme.secondaryText)
+                    .lineLimit(1)
+            }
+            .scaleEffect(selected ? 1 : 0.97)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var icon: String {
+        switch album.title.lowercased() {
+        case let t where t.contains("favo"): return "heart.fill"
+        case let t where t.contains("video"): return "video.fill"
+        default: return "clock.fill"
+        }
+    }
+
+    private var detail: String {
+        var text = "\(album.count) item\(album.count == 1 ? "" : "s")"
+        if let start = album.start, let end = album.end, !album.isSmart {
+            let formatter = DateFormatter()
+            formatter.dateFormat = Calendar.current.isDate(start, equalTo: end, toGranularity: .year) ? "MMM d" : "MMM yyyy"
+            let a = formatter.string(from: start), b = formatter.string(from: end)
+            text += " · " + (a == b ? a : "\(a) – \(b)")
+        }
+        return text
     }
 }

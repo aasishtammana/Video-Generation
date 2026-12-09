@@ -31,6 +31,18 @@ struct PreviewView: View {
                 .frame(maxHeight: .infinity)
                 .padding(.horizontal, 24)
 
+                if model.planEdited {
+                    Button {
+                        Theme.haptic(.medium)
+                        player?.pause()
+                        model.renderEdits()
+                    } label: {
+                        Label("You have edits that aren't rendered yet. Render now", systemImage: "play.fill")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .buttonStyle(GlassButtonStyle())
+                }
+
                 Text("Cuts land on a \(Int(model.settings.style.params.bpm)) BPM beat. Add a song with a similar tempo in Instagram.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(Theme.secondaryText)
@@ -57,6 +69,10 @@ struct PreviewView: View {
         }
         .onAppear(perform: startPlayer)
         .onDisappear { player?.pause() }
+        .fullScreenCover(isPresented: $model.editorOpen, onDismiss: { player?.play() }) {
+            EditorView()
+                .environmentObject(model)
+        }
     }
 
     private var topBar: some View {
@@ -64,7 +80,7 @@ struct PreviewView: View {
             Button {
                 Theme.haptic()
                 player?.pause()
-                model.phase = .review
+                model.editorOpen = true
             } label: {
                 Label("Edit", systemImage: "slider.horizontal.3")
             }

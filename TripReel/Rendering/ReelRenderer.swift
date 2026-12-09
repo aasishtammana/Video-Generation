@@ -39,6 +39,8 @@ final class ReelRenderer {
     init(plan: ReelPlan) {
         self.plan = plan
         text.frame = plan.frame
+        text.fontOverride = plan.titleFont
+        text.colorOverride = plan.titleColor
         for overlay in plan.texts {
             guard case .note = overlay.style else { continue }
             if let i = plan.segments.firstIndex(where: { overlay.start >= $0.start && overlay.start < $0.end }) {
@@ -151,6 +153,24 @@ final class ReelRenderer {
         progress(1, nil)
     }
 
+    /// One frame of the reel, small, for the editor (no video file written).
+    func poster(at t: Double, scale: CGFloat = 0.4) async -> CGImage? {
+        guard !plan.segments.isEmpty else { return nil }
+        let t = min(max(0, t), max(0, plan.duration - 0.6))
+        try? await prepareSources(around: t)
+        let frameIndex = Int((t * Double(fps)).rounded())
+        var result: CGImage? = nil
+        autoreleasepool {
+            let image = composeFrame(at: t, frameIndex: frameIndex)
+            let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            result = context.createCGImage(small, from: small.extent)
+        }
+        photos.removeAll()
+        videos.removeAll()
+        prepared.removeAll()
+        return result
+    }
+
     // MARK: - Timeline
 
     private func inPad(_ i: Int) -> Double {
@@ -234,6 +254,21 @@ final class ReelRenderer {
         }
 
         let raw = frame
+        placeSkylineTitle(at: t, raw: raw, frameIndex: frameIndex, owner: k)
+        let layers = text.layers(plan.texts, at: t, beat: plan.beat, reelDuration: plan.duration)
+        if let skyText = layers.sky {
+            // The title lives between the sky and the land: show it only where there's sky,
+            // and put it in before the grade so it takes the same colour, haze and grain.
+            let isVideo = plan.segments[k].item.kind == .video
+            var clipped = skyText
+            if let mask = skyMask(for: raw, frameIndex: frameIndex, isVideo: isVideo) {
+                clipped = skyText.applyingFilter("CIBlendWithMask", parameters: [
+                    "inputBackgroundImage": CIImage.empty(),
+                    "inputMaskImage": mask,
+                ])
+            }
+            frame = clipped.composited(over: frame).cropped(to: FX.canvas)
+        }
         frame = FX.applyLook(plan.look, to: frame, frame: frameIndex)
         frame = frames.apply(plan.frame, to: frame, t: t, frameIndex: frameIndex, segmentIndex: k,
                              shotDate: segments[k].item.date, shotTime: max(0, t - segments[k].start))
@@ -248,21 +283,7 @@ final class ReelRenderer {
                 "inputMaskImage": mask,
             ]).cropped(to: FX.canvas)
         }
-        placeSkylineTitle(at: t, raw: raw, frameIndex: frameIndex, owner: k)
-        let layers = text.layers(plan.texts, at: t, beat: plan.beat, reelDuration: plan.duration)
-        var behindText = layers.behind
-        if let skyText = layers.sky {
-            // The title lives between the sky and the land: show it only where there's sky.
-            let isVideo = plan.segments[k].item.kind == .video
-            var clipped = skyText
-            if let mask = skyMask(for: raw, frameIndex: frameIndex, isVideo: isVideo) {
-                clipped = skyText.applyingFilter("CIBlendWithMask", parameters: [
-                    "inputBackgroundImage": CIImage.empty(),
-                    "inputMaskImage": mask,
-                ])
-            }
-            behindText = behindText.map { $0.composited(over: clipped) } ?? clipped
-        }
+        let behindText = layers.behind
         if let behind = behindText {
             let graded = frame
             frame = behind.composited(over: frame)
@@ -457,7 +478,7 @@ final class ReelRenderer {
             skyMask = cache.mask
         } else {
             if let sky = SkyMask.analyse(from, canvas: FX.canvas, context: context), sky.fraction > 0.05 {
-                skyMask = sky.image(canvas: FX.canvas)
+                skyMask = sky.image(canvas: FX.canvas, guide: from)
             }
             if skyMask == nil, let cache = portalSkyCache, cache.segment == a { skyMask = cache.mask }
             portalSkyCache = (a, t, skyMask)
@@ -754,8 +775,10 @@ final class ReelRenderer {
     /// the last good mask if one frame can't be read.
     private func skyMask(for frame: CIImage, frameIndex: Int, isVideo: Bool) -> CIImage? {
         let every = isVideo ? 3 : 6
+        // The coarse mask is found every few frames; its edge is snapped to this frame's
+        // own edges every frame.
         if let cache = skyCache, frameIndex - cache.frame < every, frameIndex >= cache.frame {
-            return cache.mask
+            return cache.mask.map { SkyMask.snap($0, to: frame, canvas: FX.canvas) }
         }
         let clock = CFAbsoluteTimeGetCurrent()
         var mask: CIImage? = nil
@@ -764,7 +787,7 @@ final class ReelRenderer {
         }
         skyCache = (frameIndex, mask ?? skyCache?.mask)
         timings["skyline", default: 0] += CFAbsoluteTimeGetCurrent() - clock
-        return skyCache?.mask
+        return skyCache?.mask.map { SkyMask.snap($0, to: frame, canvas: FX.canvas) }
     }
 
     /// A mask of the people / main subject in a frame, so the title can sit behind them.

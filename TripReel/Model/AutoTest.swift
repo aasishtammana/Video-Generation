@@ -102,6 +102,7 @@ enum AutoTest {
         let only = ProcessInfo.processInfo.environment["SIMCTL_CHILD_AUTOTEST_STYLES"]
             ?? ProcessInfo.processInfo.environment["AUTOTEST_STYLES"]
         let wanted = only.map { Set($0.split(separator: ",").map(String.init)) }
+        var firstPlan: (plan: ReelPlan, settings: ReelSettings, places: [Date: String])? = nil
         for style in ReelStyle.all where wanted?.contains(style.id) ?? true {
             var settings = ReelSettings()
             settings.style = style
@@ -116,6 +117,7 @@ enum AutoTest {
                 note("\(style.id): no plan")
                 continue
             }
+            if firstPlan == nil { firstPlan = (plan, settings, places) }
             let url = documents.appendingPathComponent("\(style.id).mp4")
             let renderStart = Date()
             var entry: [String: Any] = [
@@ -156,6 +158,11 @@ enum AutoTest {
             try? Data().write(to: documents.appendingPathComponent("\(style.id).finished"))
         }
         flush()
+        if let first = firstPlan {
+            await checkEditing(first.plan, settings: first.settings, places: first.places, documents: documents)
+            model.plan = first.plan
+            model.settings = first.settings
+        }
         let firstReel = styles.first { ($0["ok"] as? Bool) == true }
             .flatMap { $0["style"] as? String }
             .map { documents.appendingPathComponent("\($0).mp4") }
@@ -168,6 +175,46 @@ enum AutoTest {
 }
 
 extension AutoTest {
+    /// Exercises the editor's operations on a real plan and saves frames of the result.
+    @MainActor
+    static func checkEditing(_ original: ReelPlan, settings original_settings: ReelSettings,
+                             places: [Date: String], documents: URL) async {
+        func describe(_ plan: ReelPlan) -> String {
+            plan.segments.map { String($0.item.id.prefix(4)) + String(format: "/%.2f", $0.duration) }.joined(separator: " ")
+        }
+        func save(_ image: CGImage?, _ name: String) {
+            guard let image else { trace("edit: \(name) has no frame"); return }
+            try? UIImage(cgImage: image).jpegData(compressionQuality: 0.85)?
+                .write(to: documents.appendingPathComponent("edit_\(name).jpg"))
+        }
+        var plan = original
+        var settings = original_settings
+        trace("edit: before \(describe(plan)) total \(String(format: "%.2f", plan.duration))")
+        let clock = Date()
+        save(await ReelRenderer(plan: plan).poster(at: 2.2, scale: 0.5), "0_before")
+        trace("edit: poster in \(String(format: "%.2f", Date().timeIntervalSince(clock))) s")
+        if plan.segments.count > 2 {
+            ReelPlanner.move(&plan, from: 1, to: 2, settings: settings, placeNames: places)
+            ReelPlanner.resize(&plan, slot: 1, beats: 1, settings: settings, placeNames: places)
+        }
+        settings.title = "Angels Landing"
+        settings.titleFont = .script
+        settings.titleColor = .sun
+        settings.look = .moody
+        ReelPlanner.refreshTexts(&plan, settings: settings, placeNames: places)
+        trace("edit: after \(describe(plan)) total \(String(format: "%.2f", plan.duration))")
+        trace("edit: texts \(plan.texts.map { "\($0.style) \($0.text)" })")
+        save(await ReelRenderer(plan: plan).poster(at: 2.2, scale: 0.5), "1_font_colour")
+        if plan.segments.count > 1 {
+            let mid = plan.segments[1].start + plan.segments[1].duration / 2
+            save(await ReelRenderer(plan: plan).poster(at: mid, scale: 0.5), "2_moved_shot")
+        }
+        settings.titleFont = .futura
+        settings.titleColor = nil
+        ReelPlanner.refreshTexts(&plan, settings: settings, placeNames: places)
+        save(await ReelRenderer(plan: plan).poster(at: 2.2, scale: 0.5), "3_futura")
+    }
+
     /// Puts the real app into each phase and saves a picture of every screen, so the
     /// design can be checked from CI. The Review screen is also taken in one tall picture.
     @MainActor
@@ -234,6 +281,24 @@ extension AutoTest {
             model.outputURL = reel
             model.phase = .finished
             await capture("5_preview")
+            if model.plan != nil {
+                model.editorOpen = true
+                await pause(3)
+                await capture("6_editor")
+                model.editorOpen = false
+                await pause(1)
+            }
+        }
+
+        // The album picker.
+        let albums = PhotoLibrary.albums()
+        trace("ui: \(albums.count) albums")
+        if let album = albums.first {
+            model.albums = albums
+            model.settings.source = .album(id: album.id, title: album.title)
+            model.phase = .setup
+            await capture("7_albums")
+            model.settings.source = .dates
         }
     }
 }

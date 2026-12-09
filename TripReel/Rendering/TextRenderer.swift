@@ -50,6 +50,34 @@ final class TextRenderer {
 
     /// Set by the renderer: the frame drawn around the shots (some text sits on the paper).
     var frame: FrameKind = .none
+    /// The user's title font and colour (nil = the style's own).
+    var fontOverride: TitleFont? = nil
+    var colorOverride: TitleColor? = nil
+
+    private var titleColor: UIColor {
+        guard let c = colorOverride?.rgb else { return .white }
+        return UIColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
+    }
+
+    private var titleCIColor: CIColor {
+        guard let c = colorOverride?.rgb else { return CIColor(red: 1, green: 1, blue: 1) }
+        return CIColor(red: c.r, green: c.g, blue: c.b)
+    }
+
+    /// Cache-key part for the overrides.
+    private var styleKey: String { "\(fontOverride?.rawValue ?? "-")|\(colorOverride?.rawValue ?? "-")" }
+
+    /// The look's title spec with the user's font, if they picked one.
+    private func spec(for look: TitleLook) -> TitleSpec {
+        var spec = Self.spec(for: look)
+        guard let font = fontOverride else { return spec }
+        // The portal needs thick letters to see the shot through.
+        if look == .portal && ![.anton, .bebas, .heavy, .futura].contains(font) { return spec }
+        spec.fontName = font.fontName
+        if look != .wide { spec.kernRatio = font.kernRatio }
+        if font == .thin || font == .typewriter { spec.maxSize = min(spec.maxSize, 200) }
+        return spec
+    }
 
     private struct TitleSpec {
         var fontName: String
@@ -130,9 +158,9 @@ final class TextRenderer {
 
     private func titleLayout(_ text: String, look: TitleLook) -> TitleLayout {
         let cap = look == .reveal ? skylineMaxSize : nil
-        let key = "\(look)|\(text)|\(cap ?? 0)"
+        let key = "\(look)|\(text)|\(cap ?? 0)|\(styleKey)"
         if let layout = layouts[key] { return layout }
-        let spec = Self.spec(for: look)
+        let spec = self.spec(for: look)
         var size = min(spec.maxSize, cap ?? spec.maxSize)
         var font = Self.font(spec.fontName, size)
         while size > spec.minSize {
@@ -143,7 +171,7 @@ final class TextRenderer {
             size -= 6
         }
         let kern = size * spec.kernRatio
-        let attrs = Self.attributes(font: font, kern: kern)
+        let attrs = Self.attributes(font: font, kern: kern, color: titleColor)
         let characters = Array(text)
         var letters: [CIImage?] = []
         var offsets: [CGFloat] = []
@@ -154,13 +182,13 @@ final class TextRenderer {
             if character.trimmingCharacters(in: .whitespaces).isEmpty {
                 letters.append(nil)
             } else {
-                let letter = image(character, attributes: attrs, key: "L|\(spec.fontName)|\(size)|\(character)",
+                let letter = image(character, attributes: attrs, key: "L|\(spec.fontName)|\(size)|\(styleKey)|\(character)",
                                    shadow: spec.shadow)
                 height = max(height, letter?.extent.height ?? 0)
                 letters.append(letter)
             }
         }
-        let word = image(text, attributes: attrs, key: "W|\(spec.fontName)|\(size)|\(text)", shadow: spec.shadow)
+        let word = image(text, attributes: attrs, key: "W|\(spec.fontName)|\(size)|\(styleKey)|\(text)", shadow: spec.shadow)
         let total = NSAttributedString(string: text, attributes: attrs).size().width
         let layout = TitleLayout(letters: letters, offsets: offsets, word: word, totalWidth: total,
                                  height: height > 0 ? height : (word?.extent.height ?? 0),
@@ -244,7 +272,7 @@ final class TextRenderer {
         default: break
         }
         let layout = titleLayout(overlay.text, look: look)
-        let spec = Self.spec(for: look)
+        let spec = self.spec(for: look)
         var centerY = FX.height * spec.centerY
         if frame == .journal { centerY = FX.height * 0.885 }      // on the paper, above the photo
         let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
@@ -310,7 +338,7 @@ final class TextRenderer {
             let lineQ = FX.easeInOut((local - typed) / 0.35)
             if lineQ > 0 {
                 let width = layout.totalWidth * CGFloat(lineQ)
-                let line = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+                let line = CIImage(color: titleCIColor)
                     .cropped(to: CGRect(x: caps.minX, y: caps.minY - max(14, caps.height * 0.1),
                                         width: width, height: max(6, caps.height * 0.035)))
                 let faded = FX.opacity(line, 1 - exit)
@@ -320,7 +348,7 @@ final class TextRenderer {
             if shown < layout.letters.count || local < typed + 0.3 {
                 let x = originX + Self.pad + (shown < layout.offsets.count ? layout.offsets[shown] : layout.totalWidth)
                 if Int(local / 0.25) % 2 == 0 {
-                    let cursor = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+                    let cursor = CIImage(color: titleCIColor)
                         .cropped(to: CGRect(x: x + 6, y: caps.minY - caps.height * 0.08,
                                             width: max(8, caps.height * 0.05), height: caps.height * 1.16))
                     out = out.map { cursor.composited(over: $0) } ?? cursor
@@ -351,8 +379,9 @@ final class TextRenderer {
             let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.5, keepsToEnd: keepsToEnd))
             let extraKern = CGFloat((1 - q) * 22).rounded()
             let font = Self.font(layout.fontName, layout.size)
-            guard let word = image(overlay.text, attributes: Self.attributes(font: font, kern: layout.kern + extraKern),
-                                   key: "E|\(layout.size)|\(extraKern)|\(overlay.text)") else { return nil }
+            guard let word = image(overlay.text, attributes: Self.attributes(font: font, kern: layout.kern + extraKern,
+                                                                             color: titleColor),
+                                   key: "E|\(layout.fontName)|\(styleKey)|\(layout.size)|\(extraKern)|\(overlay.text)") else { return nil }
             let x = (FX.width - word.extent.width) / 2
             var placed = FX.translated(word, x: x, y: originY)
             placed = FX.gaussian(placed, sigma: 8 * (1 - q) + 6 * exit)
@@ -364,8 +393,9 @@ final class TextRenderer {
             let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.5, keepsToEnd: keepsToEnd))
             let extraKern = CGFloat((1 - q) * 26).rounded()
             let font = Self.font(layout.fontName, layout.size, fallback: .ultraLight)
-            guard let word = image(overlay.text, attributes: Self.attributes(font: font, kern: layout.kern + extraKern),
-                                   key: "D|\(layout.size)|\(extraKern)|\(overlay.text)") else { return nil }
+            guard let word = image(overlay.text, attributes: Self.attributes(font: font, kern: layout.kern + extraKern,
+                                                                             color: titleColor),
+                                   key: "D|\(layout.fontName)|\(styleKey)|\(layout.size)|\(extraKern)|\(overlay.text)") else { return nil }
             let x = (FX.width - word.extent.width) / 2 + extraKern / 2
             var placed = FX.translated(word, x: x, y: originY)
             placed = FX.gaussian(placed, sigma: 6 * (1 - FX.easeOut(local / 0.9)) + 6 * exit)
@@ -375,8 +405,10 @@ final class TextRenderer {
             // Written on left to right behind a soft-edged wipe.
             let onPaper = frame == .journal
             let font = Self.font(layout.fontName, layout.size, fallback: .regular)
-            let attrs = Self.attributes(font: font, kern: layout.kern, color: onPaper ? Self.ink : .white)
-            guard let word = image(overlay.text, attributes: attrs, key: "S|\(onPaper)|\(layout.size)|\(overlay.text)",
+            let ink = onPaper && colorOverride == nil ? Self.ink : titleColor
+            let attrs = Self.attributes(font: font, kern: layout.kern, color: ink)
+            guard let word = image(overlay.text, attributes: attrs,
+                                   key: "S|\(onPaper)|\(layout.fontName)|\(styleKey)|\(layout.size)|\(overlay.text)",
                                    shadow: !onPaper) else { return nil }
             let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
             let placed = FX.translated(word, x: originX, y: originY)
@@ -409,7 +441,7 @@ final class TextRenderer {
             }
             if Int(local / 0.4) % 2 == 0 {
                 let x = originX + Self.pad + (shown < layout.offsets.count ? layout.offsets[shown] : layout.totalWidth) + 8
-                let cursor = CIImage(color: CIColor(red: 1, green: 1, blue: 1))
+                let cursor = CIImage(color: titleCIColor)
                     .cropped(to: CGRect(x: x, y: caps.minY, width: caps.height * 0.55, height: caps.height))
                 out = out.map { cursor.composited(over: $0) } ?? cursor
             }
@@ -429,7 +461,7 @@ final class TextRenderer {
         let big = parts.last ?? overlay.text
         let small = parts.count > 1 ? parts[0] : ""
         let layout = titleLayout(big, look: .statement)
-        let centerY = FX.height * Self.spec(for: .statement).centerY
+        let centerY = FX.height * self.spec(for: .statement).centerY
         let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
         let originY = centerY - layout.height / 2
         let baseline = originY + layout.height - Self.pad - layout.ascender

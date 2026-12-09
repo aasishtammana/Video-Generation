@@ -301,7 +301,7 @@ enum LookPreview {
 }
 
 /// A mini 9:16 poster of the opening shot with the title set in the style's typography.
-private struct StyleCard: View {
+struct StyleCard: View {
     let style: ReelStyle
     let image: UIImage?
     let title: String

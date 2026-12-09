@@ -20,8 +20,17 @@ final class AppModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var placeNames: [Date: String] = [:]
     @Published var livePreview: UIImage?
+    /// The cut on screen; the editor changes it and renders it again.
+    @Published var plan: ReelPlan? { didSet { planRevision &+= 1 } }
+    /// Bumped on every change to the plan (the editor's preview follows it).
+    @Published var planRevision = 0
+    /// The plan was edited since it was last rendered.
+    @Published var planEdited = false
+    @Published var editorOpen = false
 
     private var work: Task<Void, Never>?
+    /// Where cancelling a render goes back to.
+    private var returnPhase: Phase = .review
 
     var keptCount: Int { items.filter { included.contains($0.id) }.count }
 
@@ -48,6 +57,29 @@ final class AppModel: ObservableObject {
 
     // MARK: Step 1: find and analyse
 
+    @Published var albums: [AlbumInfo] = []
+    @Published var albumsLoading = false
+
+    /// Lists the albums (asks for photo access first if needed).
+    func loadAlbums() {
+        guard !albumsLoading else { return }
+        albumsLoading = true
+        Task {
+            var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            if status == .notDetermined {
+                status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            }
+            guard status == .authorized || status == .limited else {
+                errorMessage = "TripReel needs access to your photos. Turn it on in Settings > TripReel > Photos."
+                albumsLoading = false
+                return
+            }
+            let found = await Task.detached(priority: .userInitiated) { PhotoLibrary.albums() }.value
+            albums = found
+            albumsLoading = false
+        }
+    }
+
     func findShots() {
         work?.cancel()
         errorMessage = nil
@@ -61,12 +93,21 @@ final class AppModel: ObservableObject {
                 return
             }
 
-            let calendar = Calendar.current
-            let from = calendar.startOfDay(for: settings.startDate)
-            let to = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: settings.endDate)) ?? settings.endDate
-            let assets = PhotoLibrary.fetchAssets(from: from, to: to)
+            let assets: [PHAsset]
+            switch settings.source {
+            case .dates:
+                let calendar = Calendar.current
+                let from = calendar.startOfDay(for: settings.startDate)
+                let to = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: settings.endDate)) ?? settings.endDate
+                assets = PhotoLibrary.fetchAssets(from: from, to: to)
+            case .album(let id, _):
+                assets = PhotoLibrary.fetchAssets(inAlbum: id)
+            }
             guard !assets.isEmpty else {
-                errorMessage = "No photos or videos between those dates."
+                switch settings.source {
+                case .dates: errorMessage = "No photos or videos between those dates."
+                case .album: errorMessage = "That album has no photos or videos."
+                }
                 return
             }
 
@@ -91,7 +132,11 @@ final class AppModel: ObservableObject {
             let topPlace = await loadPlaceNames()
             if Task.isCancelled { return }
             if settings.title.isEmpty {
-                settings.title = topPlace ?? "Trip"
+                if case .album(_, let name) = settings.source, !name.isEmpty, topPlace == nil {
+                    settings.title = name
+                } else {
+                    settings.title = topPlace ?? "Trip"
+                }
             }
             if settings.subtitle.isEmpty {
                 settings.subtitle = altitudeSubtitle() ?? dateSubtitle()
@@ -191,10 +236,21 @@ final class AppModel: ObservableObject {
             errorMessage = "Couldn't plan the reel."
             return
         }
-        if let old = outputURL {
-            try? FileManager.default.removeItem(at: old)
+        render(plan)
+    }
+
+    /// Renders a plan (a fresh one, or one changed in the editor).
+    func render(_ plan: ReelPlan, fromEditor: Bool = false) {
+        work?.cancel()
+        errorMessage = nil
+        self.plan = plan
+        planEdited = false
+        let previous = outputURL
+        returnPhase = fromEditor && previous != nil ? .finished : .review
+        if !fromEditor {
+            if let previous { try? FileManager.default.removeItem(at: previous) }
+            outputURL = nil
         }
-        outputURL = nil
         livePreview = nil
         phase = .rendering
         progress = 0
@@ -214,13 +270,16 @@ final class AppModel: ObservableObject {
                         }
                     }
                 }
+                if let previous, previous != url { try? FileManager.default.removeItem(at: previous) }
                 outputURL = url
                 phase = .finished
             } catch is CancellationError {
-                phase = .review
+                if fromEditor { planEdited = true }
+                phase = returnPhase
             } catch {
                 errorMessage = error.localizedDescription
-                phase = .review
+                if fromEditor { planEdited = true }
+                phase = returnPhase
             }
             UIApplication.shared.isIdleTimerDisabled = false
         }
@@ -234,7 +293,58 @@ final class AppModel: ObservableObject {
     func cancel() {
         work?.cancel()
         UIApplication.shared.isIdleTimerDisabled = false
-        phase = items.isEmpty ? .setup : .review
+        phase = items.isEmpty ? .setup : returnPhase
+    }
+
+    // MARK: Step 3: edit the finished reel
+
+    /// Every shot from the search, kept or not, newest analysis order (by date).
+    var allShots: [MediaItem] { items }
+
+    /// Re-cuts the reel in another style (or length) with the shots that are kept,
+    /// opening on the same shot.
+    func recut() {
+        let chosen = items.filter { included.contains($0.id) }.sorted { $0.date < $1.date }
+        if let hook = plan?.segments.first?.item, settings.openingID == nil || settings.openingID != hook.id {
+            if !included.contains(hook.id) { included.insert(hook.id) }
+            settings.openingID = hook.id
+        }
+        let pool = chosen.isEmpty ? (plan?.segments.map { $0.item } ?? []) : chosen
+        guard let fresh = ReelPlanner.plan(items: pool, settings: settings, placeNames: placeNames) else { return }
+        plan = fresh
+        planEdited = true
+    }
+
+    func editStyle(_ style: ReelStyle) {
+        guard settings.style != style else { return }
+        selectStyle(style)
+        recut()
+    }
+
+    func editLength(_ seconds: Int) {
+        guard settings.lengthSeconds != seconds else { return }
+        settings.lengthSeconds = seconds
+        recut()
+    }
+
+    /// Title, subtitle, caption, font, colour, look: rewrites the texts, keeps the cut.
+    func editTexts() {
+        guard var current = plan else { return }
+        ReelPlanner.refreshTexts(&current, settings: settings, placeNames: placeNames)
+        plan = current
+        planEdited = true
+    }
+
+    func editPlan(_ change: (inout ReelPlan, ReelSettings, [Date: String]) -> Void) {
+        guard var current = plan else { return }
+        change(&current, settings, placeNames)
+        plan = current
+        planEdited = true
+    }
+
+    func renderEdits() {
+        guard let plan else { return }
+        render(plan, fromEditor: true)
     }
 
     func startOver() {

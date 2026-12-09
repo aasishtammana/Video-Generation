@@ -146,7 +146,14 @@ enum Look: String, CaseIterable, Identifiable {
     }
 }
 
+/// Where the shots come from.
+enum ShotSource: Equatable {
+    case dates
+    case album(id: String, title: String)
+}
+
 struct ReelSettings {
+    var source: ShotSource = .dates
     var startDate: Date = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
     var endDate: Date = Date()
     var style: ReelStyle = .cinematic
@@ -157,6 +164,9 @@ struct ReelSettings {
     var showDayLabels: Bool = false
     /// The POV caption (empty = written from the title).
     var caption: String = ""
+    /// Title font and colour chosen in the editor (nil = the style's own).
+    var titleFont: TitleFont? = nil
+    var titleColor: TitleColor? = nil
     var seed: UInt64 = 1
     /// The shot the user chose to open the reel with (nil = pick automatically).
     var openingID: String? = nil
@@ -344,6 +354,82 @@ struct ReelPlan {
     var frame: FrameKind = .none
     /// The opening shot is black and white.
     var monoHook: Bool = false
+    /// What each slot is for (opening, regular, quick burst...), used when editing.
+    var roles: [ReelPlanner.Role] = []
+    /// Day labels are shown.
+    var chapters: Bool = false
+    /// The user's choice of title font and colour (nil = the style's own).
+    var titleFont: TitleFont? = nil
+    var titleColor: TitleColor? = nil
+}
+
+/// Title fonts the user can switch to in the editor.
+enum TitleFont: String, CaseIterable, Identifiable {
+    case anton, bebas, heavy, thin, futura, didot, playfair, script, typewriter, vcr
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .anton: return "Bold"
+        case .bebas: return "Condensed"
+        case .heavy: return "Heavy"
+        case .thin: return "Thin"
+        case .futura: return "Futura"
+        case .didot: return "Didot"
+        case .playfair: return "Serif"
+        case .script: return "Script"
+        case .typewriter: return "Typewriter"
+        case .vcr: return "VHS"
+        }
+    }
+
+    var fontName: String {
+        switch self {
+        case .anton: return "Anton-Regular"
+        case .bebas: return "BebasNeue-Regular"
+        case .heavy: return "AvenirNext-Heavy"
+        case .thin: return "AvenirNext-UltraLight"
+        case .futura: return "Futura-CondensedExtraBold"
+        case .didot: return "Didot-Italic"
+        case .playfair: return "PlayfairDisplay-Italic"
+        case .script: return "GreatVibes-Regular"
+        case .typewriter: return "AmericanTypewriter-Semibold"
+        case .vcr: return "VT323-Regular"
+        }
+    }
+
+    /// Letter spacing, as a fraction of the size.
+    var kernRatio: CGFloat {
+        switch self {
+        case .thin: return 0.3
+        case .bebas: return 0.04
+        case .heavy: return 0.05
+        case .script, .didot, .playfair: return 0.01
+        default: return 0.02
+        }
+    }
+
+    /// Handwritten and serif fonts read better in title case.
+    var prefersTitleCase: Bool { self == .script || self == .didot || self == .playfair }
+}
+
+/// Title colours the user can switch to in the editor.
+enum TitleColor: String, CaseIterable, Identifiable {
+    case white, cream, sun, coral, sky, black
+
+    var id: String { rawValue }
+
+    var rgb: (r: CGFloat, g: CGFloat, b: CGFloat) {
+        switch self {
+        case .white: return (1, 1, 1)
+        case .cream: return (1, 0.95, 0.84)
+        case .sun: return (1, 0.8, 0.28)
+        case .coral: return (1, 0.48, 0.4)
+        case .sky: return (0.62, 0.85, 1)
+        case .black: return (0.06, 0.06, 0.08)
+        }
+    }
 }
 
 // MARK: - Seeded randomness so "Remix" gives a different but repeatable cut

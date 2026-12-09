@@ -322,10 +322,12 @@ enum ReelPlanner {
                               placeNames: placeNames, chapters: chapters)
         return ReelPlan(segments: segments, texts: texts, duration: cursor, beat: beat,
                         look: settings.look, beatBumps: params.beatBumps, titleLook: params.titleLook,
-                        frame: settings.style.frame, monoHook: settings.style.monoHook)
+                        frame: settings.style.frame, monoHook: settings.style.monoHook,
+                        roles: roles, chapters: chapters,
+                        titleFont: settings.titleFont, titleColor: settings.titleColor)
     }
 
-    private static func makeTexts(segments: [Segment], roles: [Role], settings: ReelSettings, params: StyleParams,
+    static func makeTexts(segments: [Segment], roles: [Role], settings: ReelSettings, params: StyleParams,
                                   placeNames: [Date: String], chapters: Bool) -> [TextOverlay] {
         var texts: [TextOverlay] = []
         let calendar = Calendar.current
@@ -365,12 +367,13 @@ enum ReelPlanner {
 
         if !title.isEmpty && params.titleLook != .none {
             var text: String
+            let titleCase = settings.titleFont.map { $0.prefersTitleCase }
+                ?? (params.titleLook == .elegant || params.titleLook == .script)
             switch params.titleLook {
-            case .elegant, .script: text = title.capitalized
             case .statement:
                 // Small italic line (the subtitle) over the big one (the title).
                 text = (subtitle.isEmpty ? "no signal," : subtitle) + "\n" + title.uppercased()
-            default: text = title.uppercased()
+            default: text = titleCase ? title.capitalized : title.uppercased()
             }
             texts.append(TextOverlay(text: text, style: .title(params.titleLook),
                                      start: titleStart, duration: titleDuration,
@@ -596,7 +599,7 @@ enum ReelPlanner {
         return area > 0.04 && area < 0.65
     }
 
-    private static func chooseMotion(_ segment: Segment, role: Role, style: ReelStyle,
+    static func chooseMotion(_ segment: Segment, role: Role, style: ReelStyle,
                                      rng: inout SeededRandom) -> MotionKind {
         let item = segment.item
         if item.kind == .video { return .zoomIn }
@@ -629,7 +632,7 @@ enum ReelPlanner {
         return rng.pick(options)
     }
 
-    private static func configureVideo(_ segment: inout Segment, role: Role, style: ReelStyle,
+    static func configureVideo(_ segment: inout Segment, role: Role, style: ReelStyle,
                                        params: StyleParams, rng: inout SeededRandom) {
         let clipLength = max(0.1, segment.item.duration)
         let d = segment.duration

@@ -422,6 +422,36 @@ extension SkyMask {
     }
 
     /// The mask as a soft, canvas-sized image: white = sky.
+    /// The sky as a full-size mask. With a `guide` (the frame it came from) the edge is
+    /// snapped to the picture's own edges, see `snap`.
+    func image(canvas: CGRect, guide: CIImage?) -> CIImage? {
+        guard let coarse = image(canvas: canvas) else { return nil }
+        guard let guide else { return coarse }
+        return Self.snap(coarse, to: guide, canvas: canvas)
+    }
+
+    /// Snaps a soft mask's edge to the edges in `guide` with a guided filter, so text tucked
+    /// behind the land follows the exact ridge line, trees and rocks included.
+    static func snap(_ coarse: CIImage, to guide: CIImage, canvas: CGRect) -> CIImage {
+        guard let filter = CIFilter(name: "CIGuidedFilter") else { return coarse }
+        let luma = guide.applyingFilter("CIColorControls", parameters: [
+            kCIInputSaturationKey: 0.0, kCIInputContrastKey: 1.0, kCIInputBrightnessKey: 0.0,
+        ]).cropped(to: canvas)
+        filter.setValue(coarse, forKey: kCIInputImageKey)
+        filter.setValue(luma, forKey: "inputGuideImage")
+        filter.setValue(7.0, forKey: kCIInputRadiusKey)
+        filter.setValue(0.0004, forKey: "inputEpsilon")
+        guard let snapped = filter.outputImage?.cropped(to: canvas) else { return coarse }
+        // Firm the edge up again (a slight anti-aliased ramp, not a blur).
+        return snapped.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 2.2, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 2.2, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: 2.2, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBiasVector": CIVector(x: -0.6, y: -0.6, z: -0.6, w: 0),
+        ]).applyingFilter("CIColorClamp").cropped(to: canvas)
+    }
+
     func image(canvas: CGRect) -> CIImage? {
         guard !sky.isEmpty else { return nil }
         let bytes = sky.map { $0 != 0 ? UInt8(255) : UInt8(0) }
