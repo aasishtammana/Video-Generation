@@ -404,7 +404,7 @@ struct StyleCard: View {
                 }
             case .wide:
                 Text(word.uppercased())
-                    .font(.custom("AvenirNext-UltraLight", size: 15))
+                    .font(.custom("AvenirNext-Regular", size: 15))
                     .tracking(5)
                     .minimumScaleFactor(0.3)
                     .lineLimit(1)

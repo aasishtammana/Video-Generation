@@ -108,7 +108,7 @@ final class TextRenderer {
             return TitleSpec(fontName: "Didot-Italic", maxSize: 190, minSize: 56, kernRatio: 0.02,
                              maxWidth: FX.width - 180, centerY: 0.44, shadow: true)
         case .wide:
-            return TitleSpec(fontName: "AvenirNext-UltraLight", maxSize: 120, minSize: 44, kernRatio: 0.45,
+            return TitleSpec(fontName: "AvenirNext-Regular", maxSize: 140, minSize: 44, kernRatio: 0.42,
                              maxWidth: FX.width - 120, centerY: 0.5, shadow: true)
         case .script:
             return TitleSpec(fontName: "GreatVibes-Regular", maxSize: 230, minSize: 70, kernRatio: 0,
@@ -502,7 +502,7 @@ final class TextRenderer {
         if let cached = cache[key] {
             box = cached
         } else {
-            let font = UIFont.systemFont(ofSize: 50, weight: .semibold)
+            let font = UIFont.systemFont(ofSize: 58, weight: .semibold)
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = .center
             paragraph.lineSpacing = 4
