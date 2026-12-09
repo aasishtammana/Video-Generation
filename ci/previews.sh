@@ -13,3 +13,5 @@ for t in 0.5 1.5 2.5 3.5 5 7; do
   ffmpeg -v error -y -ss "$t" -i "$f" -frames:v 1 -vf scale=540:-1 "$out/${name}_t${t}.jpg" || true
 done
 ffmpeg -v error -y -i "$f" -vf scale=360:-2 -c:v libx264 -crf 26 -preset veryfast "$out/${name}_small.mp4"
+# A 720p copy good enough to judge quality on a phone screen.
+ffmpeg -v error -y -i "$f" -vf scale=720:-2 -c:v libx264 -crf 21 -preset veryfast -movflags +faststart "$out/${name}_720.mp4"
