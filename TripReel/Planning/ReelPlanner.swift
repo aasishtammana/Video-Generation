@@ -337,8 +337,11 @@ enum ReelPlanner {
         }
         if !subtitle.isEmpty {
             if params.titleLook == .reveal && !title.isEmpty {
+                // Marked as behind the subject so that, when the title rises from behind a
+                // skyline, the tag does too (otherwise it is drawn in front as usual).
                 texts.append(TextOverlay(text: subtitle.uppercased(), style: .tag,
-                                         start: titleStart + 0.5, duration: titleDuration - 0.5))
+                                         start: titleStart + 0.35, duration: titleDuration - 0.35,
+                                         behindSubject: params.titleOccludes))
             } else {
                 let text = params.titleLook == .elegant ? subtitle : subtitle.uppercased()
                 texts.append(TextOverlay(text: text, style: .subtitle,

@@ -27,6 +27,8 @@ final class ReelRenderer {
     private var videos: [Int: VideoClip] = [:]
     private var prepared: Set<Int> = []
     private var maskCache: (frame: Int, mask: CIImage?)? = nil
+    private var skyCache: (frame: Int, mask: CIImage?)? = nil
+    private var skylineTried = false
     /// Seconds spent in each stage of the last render (for the CI report).
     private(set) var timings: [String: Double] = [:]
 
@@ -218,8 +220,22 @@ final class ReelRenderer {
 
         let raw = frame
         frame = FX.applyLook(plan.look, to: frame, frame: frameIndex)
+        placeSkylineTitle(at: t, raw: raw, frameIndex: frameIndex, owner: k)
         let layers = text.layers(plan.texts, at: t, beat: plan.beat, reelDuration: plan.duration)
-        if let behind = layers.behind {
+        var behindText = layers.behind
+        if let skyText = layers.sky {
+            // The title lives between the sky and the land: show it only where there's sky.
+            let isVideo = plan.segments[k].item.kind == .video
+            var clipped = skyText
+            if let mask = skyMask(for: raw, frameIndex: frameIndex, isVideo: isVideo) {
+                clipped = skyText.applyingFilter("CIBlendWithMask", parameters: [
+                    "inputBackgroundImage": CIImage.empty(),
+                    "inputMaskImage": mask,
+                ])
+            }
+            behindText = behindText.map { $0.composited(over: clipped) } ?? clipped
+        }
+        if let behind = behindText {
             let graded = frame
             frame = behind.composited(over: frame)
             // Put the subject back in front of the title.
@@ -402,6 +418,77 @@ final class ReelRenderer {
             placed = foreground.composited(over: background)
         }
         return FX.finish(placed)
+    }
+
+    /// On the frame the Cinematic title starts, looks for a skyline behind where the title
+    /// will be. If there is one, the title rises from behind the land and rests sunk about a
+    /// fifth of its height behind the ridge (people stand in front of it); if not, it keeps
+    /// the classic reveal.
+    private func placeSkylineTitle(at t: Double, raw: CIImage, frameIndex: Int, owner k: Int) {
+        guard !skylineTried else { return }
+        guard let title = plan.texts.first(where: {
+            if case .title(.reveal) = $0.style { return $0.behindSubject }
+            return false
+        }) else {
+            skylineTried = true
+            return
+        }
+        guard t >= title.start - 0.001 else { return }
+        skylineTried = true
+        let clock = CFAbsoluteTimeGetCurrent()
+        defer { timings["skyline", default: 0] += CFAbsoluteTimeGetCurrent() - clock }
+        guard let sky = SkyMask.analyse(raw, canvas: FX.canvas, context: context) else { return }
+        guard sky.fraction > 0.06 && sky.fraction < 0.85 else { return }
+        var person: [UInt8]? = nil
+        let isVideo = plan.segments[k].item.kind == .video
+        if let mask = subjectMask(for: raw, frameIndex: frameIndex, isVideo: isVideo) {
+            person = SkyMask.gray(of: mask, canvas: FX.canvas, width: sky.width, height: sky.height, context: context)
+        }
+        let toSmall = CGFloat(sky.width) / FX.width
+        func skyline(width: CGFloat) -> CGFloat {
+            // Land behind the middle 70% of the title, from the top of the frame.
+            let x0 = (FX.width - width) / 2 + width * 0.15, x1 = (FX.width + width) / 2 - width * 0.15
+            let row = sky.skylineRow(from: Int(x0 * toSmall), to: Int(x1 * toSmall), person: person)
+            return CGFloat(row) * FX.height / CGFloat(sky.height)
+        }
+        var metrics = text.titleMetrics(title.text, look: .reveal)
+        var skylineY = skyline(width: metrics.width)
+        // Needs real sky above the ridge and land that isn't just the bottom edge.
+        guard skylineY > FX.height * 0.12, skylineY < FX.height * 0.8 else { return }
+        // The letters sink a fifth of their height behind the ridge, and the tag sits above
+        // them: shrink the title if it wouldn't fit in the sky.
+        let room = (skylineY - FX.height * 0.06) / 1.4
+        if metrics.capHeight > room {
+            guard room >= 60 else { return }
+            text.skylineMaxSize = (metrics.size * room / metrics.capHeight).rounded(.down)
+            metrics = text.titleMetrics(title.text, look: .reveal)
+            skylineY = skyline(width: metrics.width)
+            guard skylineY > FX.height * 0.12, skylineY < FX.height * 0.8,
+                  skylineY - FX.height * 0.06 >= metrics.capHeight * 1.2 else {
+                text.skylineMaxSize = nil
+                return
+            }
+        }
+        var base = skylineY + 0.2 * metrics.capHeight
+        base = max(base, metrics.capHeight * 1.6 + FX.height * 0.06)            // keep it in frame
+        text.skylineBaseline = FX.height - base
+    }
+
+    /// The sky in a frame, for clipping the skyline title. Recomputed every few frames; keeps
+    /// the last good mask if one frame can't be read.
+    private func skyMask(for frame: CIImage, frameIndex: Int, isVideo: Bool) -> CIImage? {
+        let every = isVideo ? 2 : 3
+        if let cache = skyCache, frameIndex - cache.frame < every, frameIndex >= cache.frame {
+            return cache.mask
+        }
+        let clock = CFAbsoluteTimeGetCurrent()
+        var mask: CIImage? = nil
+        if let sky = SkyMask.analyse(frame, canvas: FX.canvas, context: context), sky.fraction > 0.02 {
+            mask = sky.image(canvas: FX.canvas)
+        }
+        skyCache = (frameIndex, mask ?? skyCache?.mask)
+        timings["skyline", default: 0] += CFAbsoluteTimeGetCurrent() - clock
+        return skyCache?.mask
     }
 
     /// A mask of the people / main subject in a frame, so the title can sit behind them.

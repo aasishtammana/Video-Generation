@@ -9,6 +9,15 @@ final class TextRenderer {
 
     /// Where the title ended up on the last frame, for placing the tag and subtitle.
     private var titleRect: CGRect?
+    private var titleFontSize: CGFloat = 0
+
+    /// Set by the renderer when the opening shot has a clear skyline: the baseline (canvas
+    /// coordinates, y up) the Cinematic title rises to from behind the land. Text that goes
+    /// behind the subject is then returned in the `sky` layer, which the renderer clips to
+    /// the sky so the land and people stay in front.
+    var skylineBaseline: CGFloat?
+    /// In skyline mode the title may have to shrink to fit in the sky above the ridge.
+    var skylineMaxSize: CGFloat?
 
     private struct TitleLayout {
         var letters: [CIImage?]
@@ -95,10 +104,11 @@ final class TextRenderer {
     }
 
     private func titleLayout(_ text: String, look: TitleLook) -> TitleLayout {
-        let key = "\(look)|\(text)"
+        let cap = look == .reveal ? skylineMaxSize : nil
+        let key = "\(look)|\(text)|\(cap ?? 0)"
         if let layout = layouts[key] { return layout }
         let spec = Self.spec(for: look)
-        var size = spec.maxSize
+        var size = min(spec.maxSize, cap ?? spec.maxSize)
         var font = Self.font(spec.fontName, size)
         while size > spec.minSize {
             font = Self.font(spec.fontName, size)
@@ -135,11 +145,18 @@ final class TextRenderer {
         return layout
     }
 
+    /// Width and capital height of a title, as it will be drawn.
+    func titleMetrics(_ text: String, look: TitleLook) -> (width: CGFloat, capHeight: CGFloat, size: CGFloat) {
+        let layout = titleLayout(text, look: look)
+        return (layout.totalWidth, layout.capHeight, layout.size)
+    }
+
     // MARK: Layers
 
     /// The text on screen at `t`, split into what goes behind the subject and what goes in front.
     func layers(_ overlays: [TextOverlay], at t: Double, beat: Double,
-                reelDuration: Double) -> (behind: CIImage?, front: CIImage?) {
+                reelDuration: Double) -> (sky: CIImage?, behind: CIImage?, front: CIImage?) {
+        var sky: CIImage? = nil
         var behind: CIImage? = nil
         var front: CIImage? = nil
         // Titles first so tags and subtitles can line up with them.
@@ -163,13 +180,17 @@ final class TextRenderer {
                 layer = drawChapter(overlay, local: local)
             }
             guard let layer else { continue }
-            if overlay.behindSubject {
+            var isTag = false
+            if case .tag = overlay.style { isTag = true }
+            if overlay.behindSubject && skylineBaseline != nil {
+                sky = sky.map { layer.composited(over: $0) } ?? layer
+            } else if overlay.behindSubject && !isTag {
                 behind = behind.map { layer.composited(over: $0) } ?? layer
             } else {
                 front = front.map { layer.composited(over: $0) } ?? layer
             }
         }
-        return (behind, front)
+        return (sky, behind, front)
     }
 
     private func isTitle(_ overlay: TextOverlay) -> Bool {
@@ -195,6 +216,11 @@ final class TextRenderer {
         let baseline = originY + layout.height - Self.pad - layout.ascender
         let caps = CGRect(x: originX + Self.pad, y: baseline, width: layout.totalWidth, height: layout.capHeight)
         titleRect = caps
+
+        titleFontSize = layout.size
+        if look == .reveal, let finalBase = skylineBaseline {
+            return drawSkylineRise(overlay, layout: layout, finalBase: finalBase, local: local, keepsToEnd: keepsToEnd)
+        }
 
         switch look {
         case .reveal:
@@ -297,6 +323,46 @@ final class TextRenderer {
         }
     }
 
+    /// The Chandrashila move: the word comes up from behind the ridge, fast then settling
+    /// (exponential ease) with a vertical motion blur while it moves. The renderer clips it to
+    /// the sky, so the land and the people in front hide the bottom of the letters.
+    private func drawSkylineRise(_ overlay: TextOverlay, layout: TitleLayout, finalBase: CGFloat, local: Double,
+                                 keepsToEnd: Bool) -> CIImage? {
+        guard let word = layout.word else { return nil }
+        let riseLength = 1.3
+        let x = FX.clamp(local / riseLength)
+        let q = FX.easeOutExpo(x)
+        let travel = 1.2 * layout.capHeight
+        let base = finalBase - travel * CGFloat(1 - q)
+        let originX = (FX.width - layout.totalWidth) / 2 - Self.pad
+        let originY = base - (word.extent.height - Self.pad - layout.ascender)
+        titleRect = CGRect(x: originX + Self.pad, y: finalBase, width: layout.totalWidth, height: layout.capHeight)
+        let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
+        var placed = FX.translated(word, x: originX, y: originY)
+        // Speed of the ease (px per frame) sets the blur.
+        let speed = x < 1 ? Double(travel) * 10 * log(2) * pow(2, -10 * x) / riseLength / 30 : 0
+        placed = FX.motionBlur(placed, radius: min(45, speed * 0.5), angle: Double.pi / 2)
+        placed = FX.gaussian(placed, sigma: 10 * exit)
+        return FX.opacity(placed, FX.clamp(q * 2.5) * (1 - exit))
+    }
+
+    /// The altitude/place tag over the right end of a skyline title; it rises from behind the
+    /// land a moment after the title.
+    private func drawSkylineTag(_ overlay: TextOverlay, title: CGRect, local: Double, keepsToEnd: Bool) -> CIImage? {
+        let size = (max(36, min(140, titleFontSize * 0.3)) / 2).rounded() * 2
+        let font = Self.font("BebasNeue-Regular", size)
+        let attrs = Self.attributes(font: font, kern: size * 0.06)
+        guard let image = image(overlay.text, attributes: attrs, key: "K|\(size)|\(overlay.text)") else { return nil }
+        let textWidth = NSAttributedString(string: overlay.text, attributes: attrs).size().width
+        let q = FX.easeOutExpo(local / 1.0)
+        let exit = FX.easeIn(exitAmount(overlay, local: local, length: 0.4, keepsToEnd: keepsToEnd))
+        let finalBase = title.maxY + title.height * 0.12
+        let base = finalBase - title.height * CGFloat(1 - q)
+        let x = title.maxX - textWidth - Self.pad + size * 0.05
+        let y = base - (image.extent.height - Self.pad - font.ascender)
+        return FX.opacity(FX.translated(image, x: x, y: y), FX.clamp(q * 2.5) * (1 - exit))
+    }
+
     private func drawSubtitle(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
         // Scales with the title (about a quarter of its letter height), within readable limits.
         let size = (max(40, min(64, (titleRect?.height ?? 160) * 0.26)) / 2).rounded() * 2
@@ -314,6 +380,9 @@ final class TextRenderer {
     /// Small vertical text standing at the right end of a Cinematic title.
     private func drawTag(_ overlay: TextOverlay, local: Double, keepsToEnd: Bool) -> CIImage? {
         guard let title = titleRect else { return nil }
+        if skylineBaseline != nil {
+            return drawSkylineTag(overlay, title: title, local: local, keepsToEnd: keepsToEnd)
+        }
         // As long as the title's letters are tall, read bottom-to-top.
         let reference = NSAttributedString(string: overlay.text,
                                            attributes: Self.attributes(font: Self.font("BebasNeue-Regular", 100), kern: 2))

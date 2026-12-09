@@ -19,6 +19,10 @@ enum FX {
         let c = clamp(x)
         return c < 0.5 ? 4 * c * c * c : 1 - pow(-2 * c + 2, 3) / 2
     }
+    static func easeOutExpo(_ x: Double) -> Double {
+        let c = clamp(x)
+        return c >= 1 ? 1 : 1 - pow(2, -10 * c)
+    }
     static func easeOutBack(_ x: Double) -> Double {
         let c = clamp(x)
         let s = 1.70158
