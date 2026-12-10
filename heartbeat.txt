@@ -1,0 +1,1 @@
+1097 s: main thread lag 0.0 s, memory 387 MB, vision off
