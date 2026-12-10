@@ -52,6 +52,21 @@ enum PhotoLoader {
         }
     }
 
+    private static let assetCache: NSCache<NSString, AVAsset> = {
+        let cache = NSCache<NSString, AVAsset>()
+        cache.countLimit = 30
+        return cache
+    }()
+
+    /// The clip's AVAsset, kept for live playback (opening it again is then instant).
+    static func cachedAVAsset(for asset: PHAsset) async -> AVAsset? {
+        let key = asset.localIdentifier as NSString
+        if let hit = assetCache.object(forKey: key) { return hit }
+        let found = await avAsset(for: asset)
+        if let found { assetCache.setObject(found, forKey: key) }
+        return found
+    }
+
     static func avAsset(for asset: PHAsset, timeout: Double = 45) async -> AVAsset? {
         await withCheckedContinuation { (continuation: CheckedContinuation<AVAsset?, Never>) in
             let once = OnceFlag()

@@ -16,10 +16,27 @@ enum RenderError: LocalizedError {
     }
 }
 
-/// Renders a ReelPlan frame by frame into a 1080x1920, 30 fps H.264 file.
+/// Whether Skyline rise found a ridge for the title, and if not, why.
+enum SkylineStatus: Equatable {
+    /// The title doesn't use Skyline rise (or nobody has looked yet).
+    case none
+    case placed
+    /// The opening shot has no clear skyline behind where the title goes.
+    case noSky
+    /// The name takes two lines; only a one-line title fits behind a ridge.
+    case twoLines
+    /// The style's frames (prints, panels) cover the sky.
+    case frame
+}
+
+/// Renders a ReelPlan frame by frame into a 1080x1920, 30 fps H.264 file, or one frame at a time
+/// for live playback (`preview`: smaller sources, Vision less often).
 final class ReelRenderer {
     private(set) var plan: ReelPlan
     let fps: Int32 = 30
+    let preview: Bool
+    /// What the skyline check found (set once the frame the title starts on has been looked at).
+    private(set) var skylineStatus: SkylineStatus = .none
 
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let text = TextRenderer()
@@ -36,11 +53,17 @@ final class ReelRenderer {
     /// Seconds spent in each stage of the last render (for the CI report).
     private(set) var timings: [String: Double] = [:]
 
-    init(plan: ReelPlan) {
+    init(plan: ReelPlan, preview: Bool = false) {
         self.plan = plan
+        self.preview = preview
+        configureText()
+    }
+
+    private func configureText() {
         text.frame = plan.frame
         text.fontOverride = plan.titleFont
         text.colorOverride = plan.titleColor
+        segmentNotes = [:]
         for overlay in plan.texts {
             guard case .note = overlay.style else { continue }
             if let i = plan.segments.firstIndex(where: { overlay.start >= $0.start && overlay.start < $0.end }) {
@@ -198,46 +221,204 @@ final class ReelRenderer {
                 if prepared.contains(i) {
                     photos[i] = nil
                     videos[i] = nil
+                    prepared.remove(i)
                 }
                 continue
             }
             if visibleFrom > t + 0.5 { break }
             if !prepared.contains(i) {
                 prepared.insert(i)
-                await load(i)
+                await load(i, at: t)
             }
         }
     }
 
-    private func load(_ i: Int) async {
+    private func load(_ i: Int, at t: Double? = nil) async {
         let segment = plan.segments[i]
         let asset = segment.item.asset
         if segment.item.kind == .video && segment.duration >= 0.3 {
-            let before = segment.speed.sourceOffset(u: -inPad(i) - 0.1, duration: segment.duration)
+            var before = segment.speed.sourceOffset(u: -inPad(i) - 0.1, duration: segment.duration)
             let after = segment.speed.sourceOffset(u: segment.duration + outPad(i) + 0.1, duration: segment.duration)
+            // Live playback that starts part-way into the shot reads from there.
+            if preview, let t, t - segment.start > 0.2 {
+                before = max(before, segment.speed.sourceOffset(u: t - segment.start, duration: segment.duration) - 0.1)
+            }
             let smooth: Bool
             switch segment.speed {
             case .constant(let s): smooth = s < 0.95
             case .ramp(let base, let peak): smooth = min(base, peak) < 0.95
             }
             if let clip = await VideoClip.open(asset, from: segment.sourceStart + before,
-                                               to: segment.sourceStart + after, smooth: smooth) {
+                                               to: segment.sourceStart + after, smooth: smooth && !preview,
+                                               maxSide: preview ? 1280 : nil) {
                 videos[i] = clip
                 return
             }
             // Couldn't stream it: fall back to a still of the clip.
         }
         // Flicker shots are on screen for 3 frames: a smaller copy loads much faster.
-        let side: CGFloat = segment.duration < 0.3 ? 1500 : 2600
-        photos[i] = await PhotoClip.load(asset, wantMask: segment.motion == .parallax, context: context, side: side)
+        let side: CGFloat = preview ? (segment.duration < 0.3 ? 900 : 1600) : (segment.duration < 0.3 ? 1500 : 2600)
+        photos[i] = await PhotoClip.load(asset, wantMask: segment.motion == .parallax, context: context, side: side,
+                                         cached: preview)
+    }
+
+    // MARK: - Live playback
+
+    /// The title that rises from behind the skyline, if the plan has one.
+    var skylineTitle: TextOverlay? {
+        plan.texts.first { $0.titleMotion == .skyline }
+    }
+
+    /// True when `other` cuts the same shots at the same times (only words, colour or the
+    /// title changed), so this renderer can show it without loading anything again.
+    func sameCut(as other: ReelPlan) -> Bool {
+        guard other.segments.count == plan.segments.count, other.frame == plan.frame else { return false }
+        for (a, b) in zip(plan.segments, other.segments) {
+            guard a.item.id == b.item.id, abs(a.start - b.start) < 0.0005, abs(a.duration - b.duration) < 0.0005,
+                  abs(a.sourceStart - b.sourceStart) < 0.0005, a.speed == b.speed, a.motion == b.motion,
+                  a.transitionIn == b.transitionIn else { return false }
+        }
+        return true
+    }
+
+    /// Takes the words, colour and title of `other` (a plan with the same cut), keeping what's loaded.
+    func update(_ other: ReelPlan) {
+        plan = other
+        configureText()
+        skylineTried = false
+        skylineStatus = .none
+        text.skylineBaseline = nil
+        text.skylineMaxSize = nil
+        portalSkyCache = nil
+    }
+
+    /// Looks for the skyline on the frame the title starts on (loading what it needs), so the
+    /// title rises behind the ridge from its first frame. Call it before the renderer plays live,
+    /// or with `skylineCheckBlocking` on the player's own queue.
+    @discardableResult
+    func skylineCheck() async -> SkylineStatus {
+        skylineTried = false
+        text.skylineBaseline = nil
+        text.skylineMaxSize = nil
+        guard let title = skylineTitle, !plan.segments.isEmpty else {
+            skylineStatus = .none
+            skylineTried = true
+            return .none
+        }
+        let t = min(title.start, max(0, plan.duration - 0.05))
+        try? await prepareSources(around: t)
+        let (raw, k) = rawFrame(at: t)
+        placeSkylineTitle(at: max(t, title.start), raw: raw, frameIndex: Int((t * Double(fps)).rounded()), owner: k)
+        return skylineStatus
+    }
+
+    /// Loads what the first moments from `t` need, before the renderer plays live.
+    func prepareLive(around t: Double) async {
+        try? await prepareSources(around: max(0, t))
+    }
+
+    private final class Box<T>: @unchecked Sendable {
+        var value: T
+        init(_ value: T) { self.value = value }
+    }
+
+    /// Runs async work and waits for it. Only from threads outside Swift's own pool (AVFoundation's
+    /// compositing thread, a dispatch queue): waiting there can't hold up the tasks it waits for.
+    private func blocking(_ work: @escaping () async -> Void) {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            await work()
+            done.signal()
+        }
+        done.wait()
+    }
+
+    /// `skylineCheck`, waited for (on the live player's queue).
+    func skylineCheckBlocking() -> SkylineStatus {
+        let box = Box(SkylineStatus.none)
+        blocking { box.value = await self.skylineCheck() }
+        return box.value
+    }
+
+    /// True when a shot visible around `t` hasn't been loaded yet.
+    private func needsLoading(around t: Double) -> Bool {
+        for i in plan.segments.indices {
+            let segment = plan.segments[i]
+            let visibleFrom = segment.start - inPad(i)
+            let visibleTo = segment.end + outPad(i) + (plan.frame == .split ? 0.8 : 0)
+            if visibleTo < t - 0.05 {
+                if prepared.contains(i) { return true }
+                continue
+            }
+            if visibleFrom > t + 0.5 { break }
+            if !prepared.contains(i) { return true }
+        }
+        return false
+    }
+
+    private var prefetched: Set<String> = []
+
+    /// Starts loading the shots of the next few seconds in the background, so the cuts don't stall.
+    private func prefetch(after t: Double) {
+        for i in plan.segments.indices {
+            let segment = plan.segments[i]
+            if segment.start - inPad(i) > t + 2.5 { break }
+            guard segment.end > t, !prepared.contains(i) else { continue }
+            let asset = segment.item.asset
+            let isVideo = segment.item.kind == .video && segment.duration >= 0.3
+            let side: CGFloat = segment.duration < 0.3 ? 900 : 1600
+            let key = "\(asset.localIdentifier)|\(isVideo)|\(side)"
+            guard !prefetched.contains(key) else { continue }
+            prefetched.insert(key)
+            let wantMask = segment.motion == .parallax
+            let context = self.context
+            Task.detached(priority: .utility) {
+                if isVideo {
+                    _ = await PhotoLoader.cachedAVAsset(for: asset)
+                } else {
+                    _ = await PhotoClip.load(asset, wantMask: wantMask, context: context, side: side, cached: true)
+                }
+            }
+        }
+    }
+
+    /// One frame for live playback, in canvas pixels (1080 x 1920). Loads what it needs and
+    /// waits for it, so call it only from the player's compositing thread.
+    func liveFrame(at time: Double) -> CIImage {
+        guard !plan.segments.isEmpty else { return FX.black() }
+        let t = min(max(0, time), max(0, plan.duration - 0.001))
+        if needsLoading(around: t) {
+            blocking { try? await self.prepareSources(around: t) }
+        }
+        // After a seek, a clip may have to start reading again from the new spot.
+        for (i, clip) in videos {
+            guard plan.segments.indices.contains(i) else { continue }
+            let segment = plan.segments[i]
+            let u = t - segment.start
+            guard u > -inPad(i) - 0.05, u < segment.duration + outPad(i) + 0.05 else { continue }
+            let sourceTime = segment.sourceStart + segment.speed.sourceOffset(u: u, duration: segment.duration)
+            if !clip.canServe(sourceTime) {
+                let end = segment.sourceStart + segment.speed.sourceOffset(u: segment.duration + outPad(i) + 0.1,
+                                                                          duration: segment.duration)
+                let asset = segment.item.asset
+                let box = Box<VideoClip?>(nil)
+                blocking {
+                    box.value = await VideoClip.open(asset, from: sourceTime - 0.1, to: end, smooth: false, maxSide: 1280)
+                }
+                if let reopened = box.value { videos[i] = reopened }
+            }
+        }
+        prefetch(after: t)
+        return composeFrame(at: t, frameIndex: Int((t * Double(fps)).rounded()))
     }
 
     // MARK: - Frames
 
-    private func composeFrame(at t: Double, frameIndex: Int) -> CIImage {
+    /// The shots (and the transition between them) at `t`, before any text, grade or frame.
+    private func rawFrame(at t: Double) -> (image: CIImage, owner: Int) {
         let k = owner(at: t)
         let segments = plan.segments
-        var frame: CIImage
+        let frame: CIImage
 
         if k > 0, segments[k].transitionIn != .cut,
            t < segments[k].start + inPad(k) {
@@ -252,8 +433,13 @@ final class ReelRenderer {
         } else {
             frame = shot(k, at: t)
         }
+        return (frame, k)
+    }
 
-        let raw = frame
+    private func composeFrame(at t: Double, frameIndex: Int) -> CIImage {
+        let (raw, k) = rawFrame(at: t)
+        let segments = plan.segments
+        var frame = raw
         placeSkylineTitle(at: t, raw: raw, frameIndex: frameIndex, owner: k)
         let layers = text.layers(plan.texts, at: t, beat: plan.beat, reelDuration: plan.duration)
         if let skyText = layers.sky {
@@ -632,10 +818,7 @@ final class ReelRenderer {
     /// shoulder height, and moves the title (and its tag) there. Leaves the plan alone when
     /// there's no such moment.
     private func syncTitleToArms() async {
-        guard let ti = plan.texts.firstIndex(where: {
-            if case .title(.reveal) = $0.style { return $0.behindSubject }
-            return false
-        }) else { return }
+        guard let ti = plan.texts.firstIndex(where: { $0.titleMotion == .skyline }) else { return }
         let segment = plan.segments[0]
         guard segment.item.kind == .video, segment.duration >= 2.5,
               let avAsset = await PhotoLoader.avAsset(for: segment.item.asset, timeout: 15) else { return }
@@ -716,15 +899,24 @@ final class ReelRenderer {
     /// the classic reveal.
     private func placeSkylineTitle(at t: Double, raw: CIImage, frameIndex: Int, owner k: Int) {
         guard !skylineTried else { return }
-        guard let title = plan.texts.first(where: {
-            if case .title(.reveal) = $0.style { return $0.behindSubject }
-            return false
-        }) else {
+        guard let title = skylineTitle else {
             skylineTried = true
+            skylineStatus = .none
             return
         }
         guard t >= title.start - 0.001 else { return }
         skylineTried = true
+        skylineStatus = .noSky
+        // Prints and panels cover the sky.
+        if plan.frame == .prints || plan.frame == .split {
+            skylineStatus = .frame
+            return
+        }
+        // Only a one-line name fits behind a ridge.
+        if text.titleMetrics(title.text, look: .reveal).lines > 1 {
+            skylineStatus = .twoLines
+            return
+        }
         AutoTest.trace("  skyline: looking at the frame at \(String(format: "%.2f", t)) s")
         let clock = CFAbsoluteTimeGetCurrent()
         defer { timings["skyline", default: 0] += CFAbsoluteTimeGetCurrent() - clock }
@@ -794,13 +986,14 @@ final class ReelRenderer {
             return
         }
         text.skylineBaseline = FX.height - base
+        skylineStatus = .placed
         AutoTest.trace("  skyline: title rests at \(Int(base)) px from the top")
     }
 
     /// The sky in a frame, for clipping the skyline title. Recomputed every few frames; keeps
     /// the last good mask if one frame can't be read.
     private func skyMask(for frame: CIImage, frameIndex: Int, isVideo: Bool) -> CIImage? {
-        let every = isVideo ? 3 : 6
+        let every = preview ? (isVideo ? 6 : 12) : (isVideo ? 3 : 6)
         // The coarse mask is found every few frames; its edge is snapped to this frame's
         // own edges every frame.
         if let cache = skyCache, frameIndex - cache.frame < every, frameIndex >= cache.frame {
@@ -819,7 +1012,7 @@ final class ReelRenderer {
     /// A mask of the people / main subject in a frame, so the title can sit behind them.
     /// Recomputed every couple of frames; nil when there's no clear subject.
     private func subjectMask(for frame: CIImage, frameIndex: Int, isVideo: Bool) -> CIImage? {
-        let every = isVideo ? 2 : 4
+        let every = preview ? (isVideo ? 6 : 12) : (isVideo ? 2 : 4)
         if let cache = maskCache, frameIndex - cache.frame < every, frameIndex >= cache.frame {
             return cache.mask
         }

@@ -4,14 +4,8 @@ name: Simulator test
 # 3-day trip, renders a reel in every style and publishes contact sheets, key frames and
 # small copies of the videos to the `ci-output` branch.
 
+# Manual only (Actions > Simulator test > Run workflow): it takes 25 to 50 minutes.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "TripReel/**"
-      - "project.yml"
-      - "ci/**"
-      - ".github/workflows/autotest.yml"
   workflow_dispatch:
     inputs:
       styles:

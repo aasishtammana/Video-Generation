@@ -60,8 +60,11 @@ extension ReelPlanner {
         } else {
             target = max(beat, (current / beat).rounded() * beat + Double(beats) * beat)
         }
-        guard abs(target - current) > 0.001 else { return }
-        plan.segments[i].duration = target
+        // A video can only stretch so far (half speed): longer, and its last frame would freeze.
+        let longest = max(beat, (maxDuration(plan.segments[i]) / beat + 1e-6).rounded(.down) * beat)
+        let capped = beats > 0 ? min(target, max(current, longest)) : target
+        guard abs(capped - current) > 0.001 else { return }
+        plan.segments[i].duration = capped
         if plan.roles.indices.contains(i), plan.roles[i] == .flicker || plan.roles[i] == .burst {
             plan.roles[i] = .main
             plan.segments[i].isBurst = false
@@ -76,6 +79,19 @@ extension ReelPlanner {
         guard plan.segments.indices.contains(i), plan.segments[i].item.kind == .video else { return }
         let range = trimRange(plan.segments[i])
         plan.segments[i].sourceStart = min(max(range.lowerBound, sourceStart), range.upperBound)
+    }
+
+    /// The longest a slot can play its shot: a video at half speed, a photo 12 s.
+    static func maxDuration(_ segment: Segment) -> Double {
+        segment.item.kind == .video ? max(0.3, (segment.item.duration - 0.1) / 0.5) : 12
+    }
+
+    /// True when slot `i` can grow by a beat.
+    static func canLengthen(_ plan: ReelPlan, slot i: Int) -> Bool {
+        guard plan.segments.indices.contains(i), plan.duration <= 120 else { return false }
+        let beat = plan.beat
+        let segment = plan.segments[i]
+        return segment.duration < (maxDuration(segment) / beat + 1e-6).rounded(.down) * beat - 1e-6
     }
 
     /// Where a video slot can start in its clip.

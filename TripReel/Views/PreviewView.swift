@@ -1,14 +1,13 @@
 import AVKit
 import SwiftUI
 
-/// Plays the finished reel on a loop with Save / Share / Remix.
+/// Plays the finished video on a loop with Save to Photos, Share, and Edit.
 struct PreviewView: View {
     @EnvironmentObject var model: AppModel
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
     @State private var saved = false
     @State private var saving = false
-    @State private var muted = true
     @State private var showToast = false
 
     var body: some View {
@@ -31,28 +30,30 @@ struct PreviewView: View {
                 .frame(maxHeight: .infinity)
                 .padding(.horizontal, 24)
 
-                if model.planEdited {
+                if let song = model.songIdeas().first {
                     Button {
-                        Theme.haptic(.medium)
-                        player?.pause()
-                        model.renderEdits()
+                        model.copySong(song)
                     } label: {
-                        Label("You have edits that aren't rendered yet. Render now", systemImage: "play.fill")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                        (Text("♪ Add a song when you post, like ") + Text(song.title).bold() + Text(" · \(song.artist)"))
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .multilineTextAlignment(.center)
                     }
-                    .buttonStyle(GlassButtonStyle())
-                }
-
-                Text("Cuts land on a \(Int(model.settings.style.params.bpm)) BPM beat. Add a song with a similar tempo in Instagram.")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(Theme.secondaryText)
-                    .multilineTextAlignment(.center)
+                    .buttonStyle(.plain)
                     .padding(.horizontal, 30)
+                }
 
                 actions
                     .padding(.horizontal, 18)
                     .padding(.bottom, 6)
             }
+
+            VStack {
+                Spacer()
+                ToastView()
+                    .padding(.bottom, 96)
+            }
+            .animation(.spring(response: 0.35, dampingFraction: 0.8), value: model.toast)
 
             if showToast {
                 VStack {
@@ -69,10 +70,6 @@ struct PreviewView: View {
         }
         .onAppear(perform: startPlayer)
         .onDisappear { player?.pause() }
-        .fullScreenCover(isPresented: $model.editorOpen, onDismiss: { player?.play() }) {
-            EditorView()
-                .environmentObject(model)
-        }
     }
 
     private var topBar: some View {
@@ -80,7 +77,7 @@ struct PreviewView: View {
             Button {
                 Theme.haptic()
                 player?.pause()
-                model.editorOpen = true
+                model.go(.edit)
             } label: {
                 Label("Edit", systemImage: "slider.horizontal.3")
             }
@@ -98,6 +95,7 @@ struct PreviewView: View {
                     .font(.system(size: 16, weight: .bold))
             }
             .buttonStyle(GlassButtonStyle())
+            .accessibilityLabel("New reel")
         }
         .padding(.horizontal, 18)
         .padding(.top, 6)
@@ -118,7 +116,7 @@ struct PreviewView: View {
                     }
                 }
             } label: {
-                Label(saved ? "Saved" : "Save", systemImage: saved ? "checkmark" : "arrow.down.to.line")
+                Label(saved ? "Saved" : "Save to Photos", systemImage: saved ? "checkmark" : "arrow.down.to.line")
             }
             .buttonStyle(GlowButtonStyle(enabled: !saved))
             .disabled(saved || saving)
@@ -130,18 +128,8 @@ struct PreviewView: View {
                         .frame(width: 26, height: 30)
                 }
                 .buttonStyle(GlassButtonStyle())
+                .accessibilityLabel("Share")
             }
-
-            Button {
-                Theme.haptic(.medium)
-                player?.pause()
-                model.remix()
-            } label: {
-                Image(systemName: "shuffle")
-                    .font(.system(size: 18, weight: .bold))
-                    .frame(width: 26, height: 30)
-            }
-            .buttonStyle(GlassButtonStyle())
         }
     }
 
@@ -150,7 +138,7 @@ struct PreviewView: View {
         guard let url = model.outputURL else { return }
         let item = AVPlayerItem(url: url)
         let queue = AVQueuePlayer()
-        queue.isMuted = muted
+        queue.isMuted = true
         looper = AVPlayerLooper(player: queue, templateItem: item)
         player = queue
         queue.play()

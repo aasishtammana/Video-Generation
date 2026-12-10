@@ -14,8 +14,8 @@ struct ContentView: View {
             case .analyzing:
                 WorkingView(mode: .analyzing)
                     .transition(.opacity)
-            case .review:
-                ReviewView()
+            case .shots, .style, .title, .edit:
+                FlowView()
                     .transition(.opacity)
             case .rendering:
                 WorkingView(mode: .rendering)

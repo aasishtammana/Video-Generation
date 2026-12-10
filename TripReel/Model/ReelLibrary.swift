@@ -106,6 +106,8 @@ enum ReelLibrary {
         var titleFont: TitleFont?
         var titleColor: TitleColor?
         var openingID: String?
+        var openerPicked: Bool?
+        var titleMotion: TitleMotion?
         var startDate: Date
         var endDate: Date
         var albumID: String?
@@ -146,7 +148,7 @@ enum ReelLibrary {
     /// Saves a rendered reel (moving its video into the library) and returns where the video now is.
     @discardableResult
     static func save(id: String, created: Date?, plan: ReelPlan, settings: ReelSettings, items: [MediaItem],
-                     included: Set<String>, placeNames: [Date: String], video: URL?) -> URL? {
+                     included: Set<String>, placeNames: [Date: String], video: URL?, cover: CGImage? = nil) -> URL? {
         let fm = FileManager.default
         try? fm.createDirectory(at: folder(id), withIntermediateDirectories: true)
         var albumID: String? = nil, albumTitle: String? = nil
@@ -160,6 +162,7 @@ enum ReelLibrary {
             title: settings.title, subtitle: settings.subtitle, caption: settings.caption,
             showDayLabels: settings.showDayLabels, seed: settings.seed,
             titleFont: settings.titleFont, titleColor: settings.titleColor, openingID: settings.openingID,
+            openerPicked: settings.openerPicked, titleMotion: settings.titleMotion,
             startDate: settings.startDate, endDate: settings.endDate, albumID: albumID, albumTitle: albumTitle,
             items: keep.map(SavedItem.init), included: Array(included.intersection(Set(keep.map { $0.id }))),
             placeNames: Dictionary(uniqueKeysWithValues: placeNames.map { ($0.key.timeIntervalSince1970, $0.value) }),
@@ -181,7 +184,11 @@ enum ReelLibrary {
                 kept = videoURL(id)
             }
         }
-        if let kept { writeCover(from: kept, id: id) }
+        if let cover {
+            try? UIImage(cgImage: cover).jpegData(compressionQuality: 0.8)?.write(to: coverURL(id), options: .atomic)
+        } else if let kept {
+            writeCover(from: kept, id: id)
+        }
         trimVideos()
         return kept
     }
@@ -268,6 +275,8 @@ enum ReelLibrary {
         settings.titleFont = reel.titleFont
         settings.titleColor = reel.titleColor
         settings.openingID = reel.openingID
+        settings.openerPicked = reel.openerPicked ?? false
+        settings.titleMotion = reel.titleMotion
         settings.startDate = reel.startDate
         settings.endDate = reel.endDate
         if let album = reel.albumID { settings.source = .album(id: album, title: reel.albumTitle ?? "") }

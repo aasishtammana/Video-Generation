@@ -333,9 +333,18 @@ extension AutoTest {
 
         model.items = items
         model.included = Set(items.filter { $0.rejectReason == nil }.map { $0.id })
-        model.phase = .review
-        await capture("3_review")
-        await capture("3_review_full", height: 3000)
+        model.phase = .shots
+        await capture("3_shots")
+        if let plan = ReelPlanner.plan(items: items.filter { $0.rejectReason == nil }, settings: model.settings,
+                                       placeNames: [:]) {
+            model.plan = plan
+            model.go(.style)
+            await pause(4)
+            await capture("3_style", height: 3000)
+            model.go(.title)
+            await pause(4)
+            await capture("3_title", height: 2400)
+        }
 
         if let reel {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: reel))
@@ -355,11 +364,9 @@ extension AutoTest {
             model.phase = .finished
             await capture("5_preview")
             if model.plan != nil {
-                model.editorOpen = true
-                await pause(3)
+                model.go(.edit)
+                await pause(4)
                 await capture("6_editor")
-                model.editorOpen = false
-                await pause(1)
             }
         }
 

@@ -116,6 +116,131 @@ enum TitleLook: Equatable, Codable {
     case none       // no title (the caption carries it, as in POV)
 }
 
+/// How the title's letters arrive. Any style's title can use any of these (not Good Vibes,
+/// Text Portal or POV, whose text is the whole idea of the style); the style keeps its font and
+/// where the title sits.
+enum TitleMotion: String, CaseIterable, Identifiable, Codable {
+    case skyline, reveal, mask, punch, echo, zoom, glitch, scramble, wordpop, drop, rise, split, outline, neon
+    case flap, stamp, type, vcr, script, elegant, wide
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .skyline: return "Skyline rise"
+        case .reveal: return "Blur in"
+        case .mask: return "Slide up"
+        case .punch: return "Slam"
+        case .echo: return "Echo"
+        case .zoom: return "Zoom out"
+        case .glitch: return "Glitch"
+        case .scramble: return "Decode"
+        case .wordpop: return "Word pop"
+        case .drop: return "Drop"
+        case .rise: return "Letter rise"
+        case .split: return "Split"
+        case .outline: return "Outline fill"
+        case .neon: return "Neon"
+        case .flap: return "Departure board"
+        case .stamp: return "Passport stamp"
+        case .type: return "Typewriter"
+        case .vcr: return "VHS"
+        case .script: return "Handwrite"
+        case .elegant: return "Soft focus"
+        case .wide: return "Tracking in"
+        }
+    }
+
+    /// When the title starts, in seconds into the opening shot.
+    func start(hook: Double) -> Double {
+        switch self {
+        case .skyline, .reveal: return min(1.4, hook * 0.3)
+        case .mask: return 0.25
+        case .punch: return 0.05
+        case .echo, .zoom, .glitch, .wordpop, .vcr: return 0.1
+        case .scramble, .rise, .flap: return 0.15
+        case .drop, .split, .outline, .type: return 0.2
+        case .neon: return 0.3
+        case .stamp, .wide: return 0.35
+        case .script: return 0.25
+        case .elegant: return 0.5
+        }
+    }
+
+    /// Seconds after it starts until the whole title is on screen (`letters` and `words` in it).
+    func settle(letters n: Int, words: Int, beat: Double) -> Double {
+        let n = Double(n)
+        switch self {
+        case .skyline: return 1.6
+        case .reveal: return max(1.7, 0.05 * n + 0.75)
+        case .mask: return min(0.028 * n, 0.6) + 0.8
+        case .punch: return 0.6
+        case .echo: return 0.9
+        case .zoom: return 0.85
+        case .glitch: return 0.8
+        case .scramble: return min(0.045 * n, 0.9) + 0.62
+        case .wordpop: return Double(max(0, words - 1)) * max(0.22, min(0.45, beat > 0 ? beat : 0.3)) + 0.4
+        case .drop: return min(0.05 * n, 0.9) + 0.8
+        case .rise: return min(0.045 * n, 0.9) + 0.6
+        case .split: return 1.0
+        case .outline: return min(0.04 * n, 0.8) + 1.2
+        case .neon: return 1.45
+        case .flap: return min(0.07 * n, 1.2) + 0.55
+        case .stamp: return 0.75
+        case .type: return 0.06 * n + 0.6
+        case .vcr: return 0.05 * n + 0.3
+        case .script, .elegant: return 2.0
+        case .wide: return 2.4
+        }
+    }
+
+    /// The animation that a title look has always had.
+    init?(look: TitleLook) {
+        switch look {
+        case .reveal: self = .reveal
+        case .punch: self = .punch
+        case .type: self = .type
+        case .rise: self = .rise
+        case .elegant: self = .elegant
+        case .wide: self = .wide
+        case .script: self = .script
+        case .vcr: self = .vcr
+        case .portal, .statement, .none: return nil
+        }
+    }
+}
+
+extension ReelStyle {
+    /// The animation the style's title gets unless the person picks another (nil: the style's
+    /// title is fixed, as in Good Vibes, Text Portal and POV).
+    var ownMotion: TitleMotion? {
+        switch titleLook {
+        case .portal, .statement, .none: return nil
+        default: break
+        }
+        switch id {
+        case "cinematic": return .skyline
+        case "epic": return .wide
+        case "skyportal": return .mask
+        case "flash": return .echo
+        case "beat": return .scramble
+        case "hype": return .glitch
+        case "infinitezoom": return .zoom
+        case "monopop": return .outline
+        case "photodump": return .script
+        case "camcorder": return .vcr
+        case "filmroll": return .type
+        case "splitscreen": return .split
+        case "top5": return .wordpop
+        case "story": return .flap
+        case "journal": return .stamp
+        case "golden": return .elegant
+        case "chill": return .reveal
+        default: return TitleMotion(look: titleLook)
+        }
+    }
+}
+
 struct StyleParams {
     var bpm: Double
     var titleLook: TitleLook
@@ -170,6 +295,16 @@ struct ReelSettings {
     var seed: UInt64 = 1
     /// The shot the user chose to open the reel with (nil = pick automatically).
     var openingID: String? = nil
+    /// The person starred the opener themselves (the skyline search leaves it alone).
+    var openerPicked: Bool = false
+    /// The title animation the person picked (nil = the style's own).
+    var titleMotion: TitleMotion? = nil
+
+    /// The animation the title gets: the person's pick, else the style's.
+    var motion: TitleMotion? {
+        guard let own = style.ownMotion else { return nil }
+        return titleMotion ?? own
+    }
 }
 
 // MARK: - Analysed media
@@ -339,6 +474,16 @@ struct TextOverlay: Codable {
     var duration: Double
     /// The subject of the shot is drawn in front of this text.
     var behindSubject: Bool = false
+    /// Titles: how the letters arrive (nil in reels saved before this was a choice).
+    var motion: TitleMotion? = nil
+
+    /// The animation a title uses; saved reels from before animations were a choice carry only the look.
+    var titleMotion: TitleMotion? {
+        if let motion { return motion }
+        guard case .title(let look) = style else { return nil }
+        if look == .reveal && behindSubject { return .skyline }
+        return TitleMotion(look: look)
+    }
 }
 
 struct ReelPlan {

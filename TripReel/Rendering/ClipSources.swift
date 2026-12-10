@@ -14,7 +14,23 @@ final class PhotoClip {
         self.subjectMask = subjectMask
     }
 
-    static func load(_ asset: PHAsset, wantMask: Bool, context: CIContext, side: CGFloat = 2600) async -> PhotoClip? {
+    /// Photos already loaded for live playback (shared by every preview).
+    private static let previewCache: NSCache<NSString, PhotoClip> = {
+        let cache = NSCache<NSString, PhotoClip>()
+        cache.countLimit = 40
+        return cache
+    }()
+
+    static func load(_ asset: PHAsset, wantMask: Bool, context: CIContext, side: CGFloat = 2600,
+                     cached: Bool = false) async -> PhotoClip? {
+        let key = "\(asset.localIdentifier)|\(Int(side))|\(wantMask)" as NSString
+        if cached, let hit = previewCache.object(forKey: key) { return hit }
+        let clip = await loadNow(asset, wantMask: wantMask, context: context, side: side)
+        if cached, let clip { previewCache.setObject(clip, forKey: key) }
+        return clip
+    }
+
+    private static func loadNow(_ asset: PHAsset, wantMask: Bool, context: CIContext, side: CGFloat) async -> PhotoClip? {
         guard let cgImage = await PhotoLoader.image(for: asset, side: side, fast: false) else { return nil }
         let image = CIImage(cgImage: cgImage)
         var mask: CIImage? = nil
@@ -77,10 +93,19 @@ final class VideoClip {
     private var current: Frame?
     private var upcoming: Frame?
     private var finished = false
+    /// Where in the clip reading started.
+    private let start: Double
 
-    private init(reader: AVAssetReader, output: AVAssetReaderVideoCompositionOutput) {
+    private init(reader: AVAssetReader, output: AVAssetReaderVideoCompositionOutput, start: Double) {
         self.reader = reader
         self.output = output
+        self.start = start
+    }
+
+    /// True when `time` can be read from here on (not before what's been read, not far ahead).
+    func canServe(_ time: Double) -> Bool {
+        let at = current?.time ?? start
+        return time >= at - 0.05 && time <= at + 1.2
     }
 
     deinit {
@@ -89,8 +114,16 @@ final class VideoClip {
         }
     }
 
-    static func open(_ asset: PHAsset, from start: Double, to end: Double, smooth: Bool) async -> VideoClip? {
-        guard let avAsset = await PhotoLoader.avAsset(for: asset) else { return nil }
+    /// `maxSide`: read a smaller copy (live playback), not the clip's full size.
+    static func open(_ asset: PHAsset, from start: Double, to end: Double, smooth: Bool,
+                     maxSide: CGFloat? = nil) async -> VideoClip? {
+        let avAsset: AVAsset?
+        if maxSide != nil {
+            avAsset = await PhotoLoader.cachedAVAsset(for: asset)
+        } else {
+            avAsset = await PhotoLoader.avAsset(for: asset)
+        }
+        guard let avAsset else { return nil }
         do {
             let tracks = try await avAsset.loadTracks(withMediaType: .video)
             guard !tracks.isEmpty else { return nil }
@@ -102,6 +135,23 @@ final class VideoClip {
             composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
             composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
             composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+            if let maxSide {
+                // Read a smaller copy: same picture, scaled down as it's decoded.
+                let full = composition.renderSize
+                let scale = min(1, maxSide / max(1, max(full.width, full.height)))
+                if scale < 0.95, let track = tracks.first {
+                    let transform = try await track.load(.preferredTransform)
+                    let instruction = AVMutableVideoCompositionInstruction()
+                    instruction.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: max(duration, end) + 1,
+                                                                                     preferredTimescale: 600))
+                    let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+                    layer.setTransform(transform.concatenating(CGAffineTransform(scaleX: scale, y: scale)), at: .zero)
+                    instruction.layerInstructions = [layer]
+                    composition.instructions = [instruction]
+                    composition.renderSize = CGSize(width: (full.width * scale).rounded(),
+                                                    height: (full.height * scale).rounded())
+                }
+            }
 
             let reader = try AVAssetReader(asset: avAsset)
             let output = AVAssetReaderVideoCompositionOutput(
@@ -120,8 +170,12 @@ final class VideoClip {
                 start: CMTime(seconds: s, preferredTimescale: 600),
                 end: CMTime(seconds: e, preferredTimescale: 600)
             )
-            guard reader.startReading() else { return nil }
-            return VideoClip(reader: reader, output: output)
+            guard reader.startReading() else {
+                // A smaller copy that won't read: fall back to the full size.
+                if maxSide != nil { return await open(asset, from: start, to: end, smooth: smooth) }
+                return nil
+            }
+            return VideoClip(reader: reader, output: output, start: s)
         } catch {
             return nil
         }

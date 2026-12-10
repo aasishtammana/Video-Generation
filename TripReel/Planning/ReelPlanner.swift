@@ -93,7 +93,8 @@ enum ReelPlanner {
             entries.append(Entry(item: item, beats: middle[min(i, middle.count - 1)], role: .main))
         }
         let soFar = entries.reduce(0) { $0 + $1.beats }
-        entries.append(Entry(item: closing, beats: max(minOutro, totalBeats - soFar), role: .outro))
+        // Capped: a short closing clip held much longer would freeze on its last frame.
+        entries.append(Entry(item: closing, beats: min(8, max(minOutro, totalBeats - soFar)), role: .outro))
         return entries
     }
 
@@ -131,7 +132,7 @@ enum ReelPlanner {
             entries += main.map { Entry(item: $0, beats: rhythmBeats, role: .main) }
             // Leftover time goes to the closing shot.
             let used = entries.reduce(0) { $0 + $1.beats }
-            entries.append(Entry(item: closing, beats: max(outroBeats, (length / beat) - used), role: .outro))
+            entries.append(Entry(item: closing, beats: min(outroBeats * 2, max(outroBeats, (length / beat) - used)), role: .outro))
         }
         return entries
     }
@@ -154,7 +155,23 @@ enum ReelPlanner {
             entries.append(Entry(item: item, beats: perShot, role: perShot == 1 ? .burst : .main))
             used += perShot
         }
-        entries.append(Entry(item: closing, beats: outroBeats + max(0, available - used), role: .outro))
+        // Too few shots to fill the length: give each shot a little longer (up to double) rather than
+        // one very long last shot (a short clip would freeze on it). The reel may end up shorter.
+        var spare = max(0, available - used)
+        var grew = true
+        while spare >= shotBeats && grew {
+            grew = false
+            for k in entries.indices.dropFirst() {
+                if spare < shotBeats { break }
+                if entries[k].beats < perShot * 2 {
+                    entries[k].beats += shotBeats
+                    entries[k].role = .main
+                    spare -= shotBeats
+                    grew = true
+                }
+            }
+        }
+        entries.append(Entry(item: closing, beats: outroBeats + min(spare, outroBeats), role: .outro))
         return entries
     }
 
@@ -169,9 +186,13 @@ enum ReelPlanner {
         // Count down: weakest first, the best last.
         picks.sort { $0.score < $1.score }
         var entries = [Entry(item: hook, beats: hookBeats, role: .hook)]
-        let each = picks.isEmpty ? available : (available / Double(picks.count)).rounded(.down)
+        let each = picks.isEmpty ? available : min(12, (available / Double(picks.count)).rounded(.down))
+        // Number one gets the beats left over, so the reel comes out at the asked length.
+        let left = picks.isEmpty ? 0 : max(0, (available - each * Double(picks.count)).rounded(.down))
         for (i, item) in picks.enumerated() {
-            entries.append(Entry(item: item, beats: max(2, each), role: i == picks.count - 1 ? .outro : .main))
+            let last = i == picks.count - 1
+            entries.append(Entry(item: item, beats: max(2, last ? min(each + left, max(each, 12)) : each),
+                                 role: last ? .outro : .main))
         }
         if picks.isEmpty { entries[0].beats = max(hookBeats, (length / beat).rounded()) }
         return entries
@@ -338,57 +359,59 @@ enum ReelPlanner {
         let style = settings.style
         let reelEnd = segments.last?.end ?? hook.end
 
+        // The title's animation and look: Skyline rise sits big behind the ridge, so it takes
+        // the Cinematic look (font and size) whatever the style.
+        let motion = settings.motion
+        let look: TitleLook = motion == .skyline ? .reveal : params.titleLook
+
         // When the title appears, and how long it stays.
-        var titleStart: Double
+        var titleStart = 0.0
         var titleEnd = hook.end - 0.05
-        switch params.titleLook {
-        case .reveal:
-            titleStart = min(1.4, hook.duration * 0.3)
+        if let motion {
+            titleStart = motion.start(hook: hook.duration)
             // A single-shot reel keeps its title to the end, like the classic summit reels.
-            if segments.count == 1 { titleEnd = hook.end }
-        case .punch: titleStart = 0.05
-        case .type: titleStart = 0.2
-        case .rise: titleStart = 0.15
-        case .elegant: titleStart = 0.5
-        case .wide: titleStart = 0.35
-        case .script: titleStart = 0.25
-        case .vcr: titleStart = 0.1
-        case .portal:
-            // The letters fill the screen straight away; the fly-through ends the opening shot.
-            titleStart = 0
-            titleEnd = hook.end - 0.02
-        case .statement:
-            // Stays on screen, behind you, the whole reel.
-            titleStart = 0.3
-            titleEnd = reelEnd
-        case .none: titleStart = 0
+            if (motion == .skyline || motion == .reveal) && segments.count == 1 { titleEnd = hook.end }
+        } else {
+            switch params.titleLook {
+            case .portal:
+                // The letters fill the screen straight away; the fly-through ends the opening shot.
+                titleStart = 0
+                titleEnd = hook.end - 0.02
+            case .statement:
+                // Stays on screen, behind you, the whole reel.
+                titleStart = 0.3
+                titleEnd = reelEnd
+            default:
+                titleStart = 0
+            }
         }
         let titleDuration = max(0.8, titleEnd - titleStart)
 
         if !title.isEmpty && params.titleLook != .none {
             var text: String
-            let titleCase = settings.titleFont.map { $0.prefersTitleCase }
-                ?? (params.titleLook == .elegant || params.titleLook == .script)
-            switch params.titleLook {
+            // Board and stamp letters are capitals whatever the font.
+            let titleCase = motion == .flap || motion == .stamp ? false
+                : settings.titleFont.map { $0.prefersTitleCase } ?? (look == .elegant || look == .script)
+            switch look {
             case .statement:
                 // Small italic line (the subtitle) over the big one (the title).
                 text = (subtitle.isEmpty ? "no signal," : subtitle) + "\n" + title.uppercased()
             default: text = titleCase ? title.capitalized : title.uppercased()
             }
-            texts.append(TextOverlay(text: text, style: .title(params.titleLook),
+            texts.append(TextOverlay(text: text, style: .title(look),
                                      start: titleStart, duration: titleDuration,
-                                     behindSubject: params.titleOccludes))
+                                     behindSubject: motion == .skyline || (params.titleOccludes && look != .reveal),
+                                     motion: motion))
         }
-        if !subtitle.isEmpty && params.titleLook != .statement && params.titleLook != .portal
-            && params.titleLook != .none {
-            if params.titleLook == .reveal && !title.isEmpty {
+        if !subtitle.isEmpty && look != .statement && look != .portal && look != .none {
+            if look == .reveal && (motion == .skyline || motion == .reveal) && !title.isEmpty {
                 // Marked as behind the subject so that, when the title rises from behind a
                 // skyline, the tag does too (otherwise it is drawn in front as usual).
                 texts.append(TextOverlay(text: subtitle.uppercased(), style: .tag,
                                          start: titleStart + 0.35, duration: titleDuration - 0.35,
-                                         behindSubject: params.titleOccludes))
+                                         behindSubject: motion == .skyline))
             } else {
-                let text = params.titleLook == .elegant || params.titleLook == .script ? subtitle : subtitle.uppercased()
+                let text = look == .elegant || look == .script ? subtitle : subtitle.uppercased()
                 texts.append(TextOverlay(text: text, style: .subtitle,
                                          start: titleStart + 0.35, duration: titleDuration - 0.35))
             }
@@ -567,7 +590,7 @@ enum ReelPlanner {
         while total > target && !beats.isEmpty && guardCount < 1000 {
             guardCount += 1
             if let i = beats.indices.filter({ beats[$0] > minBeats($0) }).max(by: { beats[$0] < beats[$1] }),
-               total - target < beats.count {
+               total - target <= beats.count {
                 beats[i] -= 1
                 total -= 1
             } else if let drop = body.indices.min(by: { body[$0].score < body[$1].score }) {
