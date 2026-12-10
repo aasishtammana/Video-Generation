@@ -1,0 +1,60 @@
+
+Touch /Users/runner/work/Video-Generation/Video-Generation/build/Build/Products/Release-iphonesimulator/TripReelUITests-Runner.app/PlugIns/TripReelUITests.xctest (in target 'TripReelUITests' from project 'TripReel')
+    cd /Users/runner/work/Video-Generation/Video-Generation
+    /usr/bin/touch -c /Users/runner/work/Video-Generation/Video-Generation/build/Build/Products/Release-iphonesimulator/TripReelUITests-Runner.app/PlugIns/TripReelUITests.xctest
+
+note: Disabling previews because SWIFT_VERSION is set and SWIFT_OPTIMIZATION_LEVEL=-O, expected -Onone (in target 'TripReelUITests' from project 'TripReel')
+note: Disabling previews because SWIFT_VERSION is set and SWIFT_OPTIMIZATION_LEVEL=-O, expected -Onone (in target 'TripReel' from project 'TripReel')
+2026-12-10 02:13:45.772929+0000 TripReelUITests-Runner[15533:47624] [UIKit App Config] `UIScene` lifecycle will soon be required. Failure to adopt will result in an assert in the future.
+2026-12-10 02:13:45.786366+0000 TripReelUITests-Runner[15533:47624] [Default] Running tests...
+2026-12-10 02:13:45.872362+0000 TripReelUITests-Runner[15533:48163] [General] Failed to send CA Event for app launch measurements for ca_event_type: 0 event_name: com.apple.app_launch_measurement.FirstFramePresentationMetric
+2026-12-10 02:13:45.917929+0000 TripReelUITests-Runner[15533:48163] [General] Failed to send CA Event for app launch measurements for ca_event_type: 1 event_name: com.apple.app_launch_measurement.ExtendedLaunchMetrics
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'All tests' started at 2026-12-10 02:13:54.154.
+Test Suite 'TripReelUITests.xctest' started at 2026-12-10 02:13:54.154.
+Test Suite 'AutoTestUITests' started at 2026-12-10 02:13:54.154.
+Test Case '-[TripReelUITests.AutoTestUITests testRenderEveryStyle]' started.
+    t =     0.00s Start Test at 2026-12-10 02:13:54.155
+    t =     0.55s Set Up
+    t =     0.56s Open com.tripreel.app
+    t =     0.56s     Launch com.tripreel.app
+    t =     8.99s         Setting up automation session
+    t =    10.69s         Wait for com.tripreel.app to idle
+    t =    13.23s Checking existence of `"Allow Full Access" Button`
+    t =    13.89s Checking existence of `"Allow Access to All Photos" Button`
+    t =    13.97s Checking existence of `"Allow All Photos" Button`
+    t =    14.09s Checking existence of `"Allow" Button`
+    t =    14.14s Checking existence of `"OK" Button`
+    t =    14.69s Checking existence of `"Allow Full Access" Button`
+    t =    14.78s Checking existence of `"Allow Access to All Photos" Button`
+    t =    14.87s Checking existence of `"Allow All Photos" Button`
+    t =    14.94s Checking existence of `"Allow" Button`
+    t =    15.06s Checking existence of `"OK" Button`
+    t =    15.65s Checking existence of `"Allow Full Access" Button`
+    t =    15.72s Checking existence of `"Allow Access to All Photos" Button`
+    t =    15.77s Checking existence of `"Allow All Photos" Button`
+    t =    15.82s Checking existence of `"Allow" Button`
+    t =    15.87s Checking existence of `"OK" Button`
+    t =    16.52s Checking existence of `"Allow Full Access" Button`
+    t =    16.78s Checking existence of `"Allow Access to All Photos" Button`
+    t =    16.86s Checking existence of `"Allow All Photos" Button`
+    t =    17.09s Checking existence of `"Allow" Button`
+    t =    17.22s Checking existence of `"OK" Button`
+    t =    17.87s Checking existence of `"Allow Full Access" Button`
+    t =    17.95s Checking existence of `"Allow Access to All Photos" Button`
+    t =    18.06s Checking existence of `"Allow All Photos" Button`
+    t =    18.14s Checking existence of `"Allow" Button`
+    t =    18.26s Checking existence of `"OK" Button`
+    t =    18.90s Checking existence of `"Allow Full Access" Button`
+    t =    18.99s Checking existence of `"Allow Access to All Photos" Button`
+    t =    19.08s Checking existence of `"Allow All Photos" Button`
+    t =    19.15s Checking existence of `"Allow" Button`
+    t =    19.22s Checking existence of `"OK" Button`
+    t =    19.78s Checking existence of `"Allow Full Access" Button`
+    t =    20.51s Tap "Allow Full Access" Button
+    t =    20.51s     Wait for com.apple.springboard to idle
+    t =    20.64s     Find the "Allow Full Access" Button
+    t =    20.75s     Check for interrupting elements affecting "Allow Full Access" Button
+    t =    21.16s     Synthesize event
+    t =    21.66s     Wait for com.apple.springboard to idle
+AUTOTEST-UI: permission alert tapped = true
